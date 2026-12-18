@@ -3,7 +3,7 @@
 > Tài liệu kiến trúc hệ thống tổng thể cho SnapVocab, được xây dựng dựa trên [specs.md](../spec/specs.md), [buss_mainflow.md](../spec/buss_mainflow.md), [phan_ra_phan_he_he_thong.md](../spec/phan_ra_phan_he_he_thong.md), [phan_ra_tinh_nang.md](../spec/phan_ra_tinh_nang.md) và [phan_ra_man_hinh.md](../spec/phan_ra_man_hinh.md).
 
 >
-> **Canonical sync (2026-08-23):** Source = [`../spec/specs.md`](../spec/specs.md). AI = Florence-2 zero-shot (+ CLIP tùy chọn; SAM đã gỡ, xem §3.3) · Learning = Collection/Topic/TopicItem/Template · SRS = FSRS (fsrs_records) · Actors = Guest/Learner/Admin · FR: Game=09, Noti=10, Storage=11, OpenAPI=12, Admin=13 · 4 milestones.
+> **Canonical sync (2026-12-18):** Source = [`../spec/specs.md`](../spec/specs.md). AI = Florence-2-large zero-shot, ba nhánh OD + Tiled OD + Self-grounding; không SAM, không CLIP (xem [ai_recognition.md](../decisions/ai_recognition.md)) · Learning = Collection/Topic/TopicItem/Template · SRS = FSRS (fsrs_records) · Actors = Guest/Learner/Admin · FR: Game=09, Noti=10, Storage=11, OpenAPI=12, Admin=13 · 4 milestones.
 
 ---
 
@@ -13,7 +13,7 @@ SnapVocab là hệ thống mobile-first hỗ trợ học từ vựng tiếng Anh
 
 ### 1.1 Mục tiêu chính
 
-- **Scan-to-learn end-to-end**: Learner chụp/chọn ảnh → AI nhận diện vật thể (Florence-2 zero-shot) → backend ánh xạ sang từ vựng → Learner lưu vào danh sách học cá nhân (Topic cá nhân).
+- **Scan-to-learn end-to-end**: Learner chụp/chọn ảnh → AI nhận diện vật thể (Florence-2-large zero-shot) → backend ánh xạ sang từ vựng → Learner lưu vào danh sách học cá nhân (Topic cá nhân).
 - **Learning engine độc lập**: Saved vocabulary (Topic/TopicItem), Flashcard với Topic Template, Quiz, SRS (FSRS trên `fsrs_records`) và Progress tracking là các module phát triển dần theo milestone.
 - **AI service tách rời backend**: Florence-2 pipeline chạy trong FastAPI service riêng (Python + GPU), backend Spring Boot chỉ điều phối và xử lý nghiệp vụ.
 - **Data ownership rõ ràng**: MySQL/MariaDB là source of truth cho dữ liệu nghiệp vụ; Object Storage chỉ lưu file/media binary; Redis dùng cho cache/ranking hỗ trợ (từ M3/M4).
@@ -25,7 +25,7 @@ SnapVocab là hệ thống mobile-first hỗ trợ học từ vựng tiếng Anh
 | Chủ đề | Quyết định | Ghi chú |
 | --- | --- | --- |
 | Source of truth | [specs.md](../spec/specs.md) | Mọi BF/SS/MH/SA phải truy vết về file này |
-| AI pipeline | Florence-2 zero-shot (OD + self-grounding; CLIP chỉ khi bật từ vựng nền) | **Không** dùng YOLO làm model chính; **không** dùng SAM |
+| AI pipeline | Florence-2-large zero-shot (OD + Tiled OD + Self-grounding) | YOLOv8s chỉ là đường cơ sở khi đánh giá; **không** dùng SAM, CLIP trong sản phẩm. Lý do và số liệu: [ai_recognition.md](../decisions/ai_recognition.md) |
 | Actor | Guest, Learner, Admin | Admin dùng CMS web tách biệt |
 | Learning domain | `Collection` (SYSTEM/USER) → `Topic` → `TopicItem` | "Saved vocabulary" = TopicItem trong Topic cá nhân; **không** entity `SavedWord/UserWord` |
 | SRS | FSRS trên `FsrsRecord` (`fsrs_records`) | Trạng thái state/due/stability/difficulty gắn với cặp `(user_id, topic_item_id)` |
@@ -68,17 +68,17 @@ SnapVocab là hệ thống mobile-first hỗ trợ học từ vựng tiếng Anh
 │  │  └─────────┘ └─────────┘ └───────────┘ └──────────┘ └────────┘│   │
 │  │  ┌─────────┐ ┌─────────┐ ┌───────────┐                        │   │
 │  │  │Storage  │ │Admin    │ │API Docs   │                        │   │
-│  │  │(S3/R2)  │ │(CMS API)│ │(OpenAPI)  │                        │   │
+│  │  │(MinIO)  │ │(CMS API)│ │(OpenAPI)  │                        │   │
 │  │  └─────────┘ └─────────┘ └───────────┘                        │   │
 │  └──────────────────────────────────────────────────────────────────┘   │
 │               │           │            │              │                  │
 └───────────────┼───────────┼────────────┼──────────────┼──────────────────┘
                 │           │            │              │
     ┌───────────▼───┐ ┌─────▼──────┐ ┌──▼───────────┐ ┌▼──────────────────┐
-    │ MySQL/MariaDB │ │ Redis      │ │ Cloudflare   │ │ FastAPI AI Service│
-    │ (JPA/Hib.)    │ │ (Redisson) │ │ R2 / MinIO   │ │ (Florence-2,     │
-    │               │ │            │ │ (S3-compat.) │ │  CLIP tùy chọn)  │
-    │ Source of     │ │ Cache,     │ │ Private      │ │ GPU T4+          │
+    │ MySQL/MariaDB │ │ Redis      │ │ MinIO        │ │ FastAPI AI Service│
+    │ (JPA/Hib.)    │ │ (Redisson) │ │ trên Oracle  │ │ (Florence-2,     │
+    │               │ │            │ │ (S3-compat.) │ │  RunPod GPU)     │
+    │ Source of     │ │ Cache,     │ │ Private      │ │ Serverless       │
     │  Truth        │ │ Leaderboard│ │  Bucket      │ │ Zero-shot        │
     └───────────────┘ └────────────┘ └──────────────┘ └──────────────────┘
 ```
@@ -88,12 +88,12 @@ SnapVocab là hệ thống mobile-first hỗ trợ học từ vựng tiếng Anh
 | Thành phần | Công nghệ | Trách nhiệm |
 | --- | --- | --- |
 | Mobile App | React Native, Expo, TypeScript, Expo Router | UI người dùng, camera/gallery, flashcard/quiz/SRS, gọi backend API |
-| Admin CMS | Web App nội bộ (JWT ROLE_ADMIN) | Quản lý user, dictionary, topic, templates, gamification, thống kê |
+| Admin CMS | React + Vite, TypeScript, TanStack Query (JWT ROLE_ADMIN) | Quản lý user, dictionary, topic, templates, gamification, thống kê |
 | Backend API | Java 17, Spring Boot REST API | Auth, user, dictionary, topic, recognition orchestration, vocabulary, flashcard, quiz, SRS, progress, gamification, shop, notification, storage, admin, OpenAPI |
-| AI Service | Python FastAPI + Florence-2 (base trên CPU, large trên GPU) + CLIP ViT-B/32 (tùy chọn) | Nhận ảnh, chạy pipeline nhận diện từ vựng mở, trả label/headword/source/reliability/box |
+| AI Service | Python FastAPI + Florence-2-large, chạy trên RunPod Serverless GPU | Nhận đường dẫn ảnh, chạy pipeline nhận diện từ vựng mở, trả label/headword/source/reliability/box |
 | Database | MySQL/MariaDB + JPA/Hibernate | Lưu toàn bộ dữ liệu nghiệp vụ: user, word, learning, gamification, notification |
 | Cache | Redis/Redisson | Cache dictionary, leaderboard sorted set, home summary, rate limiting |
-| Object Storage | Cloudflare R2 (prod) / MinIO (dev), S3-compatible API | Lưu avatar, ảnh scan, ảnh crop flashcard, tài nguyên vật phẩm |
+| Object Storage | MinIO (container trên máy chủ Oracle) ở production; MinIO hoặc kho tương thích S3 ở dev | Lưu avatar, ảnh scan, ảnh huy hiệu và tài nguyên vật phẩm |
 | API Docs | Swagger/OpenAPI (Springdoc) | Tài liệu hóa backend API cho mobile và AI service tích hợp |
 | Design | Figma + Design System | Chuẩn hóa UI, components, typography, colors, states |
 
@@ -164,30 +164,35 @@ common
 
 **Trách nhiệm:**
 
-- Nhận ảnh (multipart) từ backend; **không** nhận trực tiếp từ mobile.
-- Chạy pipeline Florence-2 zero-shot; CLIP chỉ được nạp khi bật bước từ vựng nền.
+- Nhận từ backend đường dẫn ảnh (presigned GET URL của MinIO) rồi tự tải ảnh; **không** nhận trực tiếp từ mobile.
+- Chạy pipeline Florence-2-large zero-shot ba nhánh; CLIP và SAM không được nạp.
 - Trả kết quả nhận diện có cấu trúc và lỗi có mã.
 - **Không** sở hữu dữ liệu user/learning. **Không** chia sẻ database với backend. **Không** lưu ảnh.
 
-**Pipeline mặc định:**
+**Pipeline sản phẩm** (chi tiết từng bước: [ai_recognition.md §6](../decisions/ai_recognition.md#6-pipeline-sản-phẩm)):
 
 ```text
 Input Image
-  → Xoay theo EXIF (ảnh chụp dọc từ điện thoại), resize cạnh dài ≤ MAX_INPUT_SIZE
-  → Florence-2: <OD> + self-grounding (3 lượt gọi model)
+  → Xoay theo EXIF (ảnh chụp dọc từ điện thoại), RGB, resize cạnh dài ≤ 1.400 px
+  → Florence-2-large, 4 lượt generate:
+      <OD> toàn ảnh                                   (source=od,      score 0,90)
+      <OD> trên 4 ô chồng lấn 20%, chạy 1 batch       (source=od_tile, score 0,88)
+      <MORE_DETAILED_CAPTION> → <CAPTION_TO_PHRASE_GROUNDING>  (source=self, score 0,80)
+  → Làm sạch nhãn bằng WordNet/NLTK (cụm danh từ cuối, số ít, loại từ bối cảnh/chung chung)
   → Loại box quá nhỏ (< 0,4% ảnh) / quá lớn (> 85% ảnh, thường là nền)
-  → Lọc nhãn theo từ điển (WordNet, kiểm tra từ cuối của nhãn)
-  → NMS 2 tầng + mỗi nhãn giữ 1 box
-  → Gắn headword + reliability
+  → Lọc nhãn theo từ điển (WordNet/NLTK, kiểm tra từ cuối của nhãn)
+  → NMS 2 tầng (cùng nhãn IoU ≥ 0,5; nhãn liên quan IoU ≥ 0,7) + mỗi nhãn giữ 1 box
+  → Gắn headword + reliability (od/od_tile → HIGH, self → MEDIUM)
   → Output: label, headword, source, reliability, box, image_width/height
 ```
 
-Các bước tiled OD, dense caption, từ vựng nền (kèm CLIP xác thực) vẫn có trong code nhưng **tắt mặc định**. Số đo thực tế (Florence-2-base, CPU) cho thấy self-grounding cho nhiều nhãn đúng nhất trên mỗi giây; tiled OD và dense caption tốn thêm 20–30s mà chỉ thêm khoảng 1 nhãn; từ vựng nền thêm nhãn nhưng ~40% là sai. Bước cắt nền bằng SAM **đã gỡ bỏ**: app hiển thị ảnh gốc và tự vẽ box.
+Dense caption và từ vựng nền (kèm CLIP xác thực) vẫn có trong code nhưng **tắt**. Benchmark của đồ án (300 ảnh Final, Tesla T4) cho thấy pipeline này đạt Word F1 37,37% trên 120 ảnh tự chụp, cao hơn YOLOv8s 8,69 điểm, đổi lại trung bình 5,565 s/ảnh. SAM chỉ có trong thực nghiệm và không có trong mã sản phẩm: app hiển thị ảnh gốc và tự vẽ box.
 
 | Cấu hình | Model | Dùng khi |
 | --- | --- | --- |
-| `.env.example` | Florence-2-base, OD + self-grounding | CPU / dev |
-| `.env.gpu` | Florence-2-large, thêm tiled OD + từ vựng nền (CLIP) | GPU ≥ 4GB VRAM |
+| `.env.serverless` | Florence-2-large, OD + Tiled OD + Self-grounding, không trả ảnh vẽ box | **Production** — RunPod Serverless |
+| `.env.example` | Florence-2-base, OD + self-grounding | Chạy thử trên CPU / dev |
+| `.env.gpu`, `.env.notebook` | Cấu hình cũ cho Pod GPU và notebook | Không dùng cho production |
 
 **Internal API Contract:** xem chi tiết ở [server.md §5.3](server.md#53-internal-api-contract).
 
@@ -201,16 +206,19 @@ Các bước tiled OD, dense caption, từ vựng nền (kèm CLIP xác thực) 
 | `detections[].reliability` | `HIGH` / `MEDIUM` / `LOW`, suy ra từ `source` |
 | `detections[].score` | Hằng số theo nguồn, chỉ để xếp hạng — **không** phải độ tin cậy |
 | `detections[].box` | `{x1, y1, x2, y2}` theo pixel trong hệ `image_width × image_height` (ảnh đã xoay EXIF và resize) |
-| `model_version` | Model + các bước bật, vd `Florence-2-base/od+self` |
+| `model_version` | Model + các bước bật, vd `Florence-2-large/od+tiled+self` |
 | `processing_time_ms` | Thời gian chạy model, không tính thời gian xếp hàng |
-| Lỗi | `{"error": {"code", "message"}}`: `INVALID_REQUEST`, `INVALID_IMAGE`, `UNAUTHORIZED`, `MODEL_NOT_READY`, `MODEL_ERROR` |
+| Lỗi | `{"error": {"code", "message"}}`: `INVALID_REQUEST`, `INVALID_IMAGE`, `UNAUTHORIZED`, `MODEL_NOT_READY`, `QUEUE_FULL`, `MODEL_ERROR` |
 
 **Endpoints nội bộ:**
 
 | Method | Endpoint | Mô tả |
 | --- | --- | --- |
-| POST | `/api/v1/detect` | Nhận ảnh (field `file`), trả danh sách detected objects |
+| POST | `/api/v1/detect-url` | Nhận `{image_url}`, tự tải ảnh, trả kết quả trong cùng lời gọi (chế độ đồng bộ) |
+| POST | `/api/v1/detect-async` | Nhận `{request_id, image_url, callback_url}`, trả `202 QUEUED`, xử lý xong gọi webhook có chữ ký HMAC (chế độ bất đồng bộ) |
+| POST | `/api/v1/detect` | Nhận ảnh multipart (field `file`); chỉ còn cho endpoint đồng bộ cũ |
 | GET | `/health` | Trạng thái nạp model, `model_version`, `gpu_available` |
+| GET | `/ping` | Health check cho RunPod load balancer (200 sẵn sàng / 204 đang nạp) |
 
 ---
 
@@ -238,7 +246,7 @@ Hệ thống backend được chia thành **18 phân hệ** thuộc 5 lớp ch�
 | Dictionary | SS-04 | Word, definition, translation, pronunciation, relations, object-word mapping, import | M1 |
 | Topic | SS-05 | Collection/Topic/TopicItem, mô hình EAV, duyệt chủ đề | M1 |
 | Recognition | SS-06 | Orchestrate: upload-url → quota → hàng đợi → gọi AI → lọc theo `reliability` → lưu kết quả → map dictionary khi poll | M2 |
-| AI Service | SS-07 | Florence-2 pipeline (CLIP tùy chọn), FastAPI, GPU inference | M2 |
+| AI Service | SS-07 | Florence-2-large pipeline, FastAPI, RunPod Serverless GPU | M2 |
 | Vocabulary | SS-08 | TopicItem (Saved vocabulary) thuộc Topic cá nhân của Learner, source tracking, unique per Topic | M1–M2 |
 
 ### 4.4 Lớp Learning Engine
@@ -383,9 +391,10 @@ sequenceDiagram
     B-->>M: 202 Accepted {requestId, status=PENDING}
 
     W->>DB: ScanRequest → PROCESSING
-    W->>S: Tải ảnh theo objectKey
-    W->>AI: POST /api/v1/detect (X-Request-Id = requestId)
-    Note over AI: EXIF → Florence-2 OD + self-grounding<br>→ lọc diện tích + từ điển → NMS
+    W->>S: Tạo presigned GET URL (30 phút)
+    W->>AI: POST /api/v1/detect-url {image_url} (X-Request-Id = requestId)
+    AI->>S: GET image_url
+    Note over AI: EXIF → Florence-2 OD + Tiled OD + Self-grounding<br>→ làm sạch nhãn → lọc diện tích + từ điển → NMS → 1 box/nhãn
     AI-->>W: {detections: [{label, headword, source, reliability, box}], image_width, image_height}
     W->>W: Lọc theo scan.min-reliability
     W->>DB: ScanRequest → DONE (result_json = box, model_version, processing_time_ms)
@@ -400,10 +409,12 @@ sequenceDiagram
     B-->>M: {status=DONE, result: {imageWidth, imageHeight, items: [{label, reliability, box, word}]}}
 
     M->>M: Vẽ box lên ảnh gốc, Learner chọn từ muốn lưu
-    M->>B: POST /topics/{id}/items (wordId, source=SCAN)
+    M->>B: POST /api/topics/{id}/items?scanRequestId=… (nội dung thẻ điền sẵn từ từ điển)
     B->>DB: Tạo TopicItem + khởi tạo FsrsRecord (card_state=NEW)
     B-->>M: 201 Created
 ```
+
+**Chế độ bất đồng bộ:** khi đặt `AI_WEBHOOK_CALLBACK_URL`, worker gọi `POST /api/v1/detect-async` thay cho `detect-url`; AI trả `202 QUEUED` ngay, xử lý xong `POST /api/webhooks/scan` kèm `X-Webhook-Timestamp` và `X-Webhook-Signature` (HMAC-SHA256 của `timestamp.rawBody`). Backend xác minh chữ ký, từ chối nếu lệch quá 300 s, rồi chuyển job sang `DONE` hoặc `FAILED` như luồng đồng bộ. Để trống biến này thì dùng luồng đồng bộ như sơ đồ trên.
 
 **Xử lý ngoại lệ:**
 
@@ -435,7 +446,7 @@ sequenceDiagram
 - **Cost Estimation (T4 GPU - tham khảo AWS/GCP):**
   - Chạy liên tục 24/7 (On-demand): khoảng 200–400 USD/tháng — quá tốn cho đồ án.
   - Spot Instance / Serverless GPU (khuyến nghị cho đồ án): trả theo thời gian dùng, scale về 0 khi không dùng.
-- **Cấu hình nhẹ là mặc định:** pipeline mặc định (OD + self-grounding, không tiled OD, không SAM) chính là "Fast Mode" trước đây. Bật thêm các bước qua biến môi trường khi có GPU mạnh.
+- **Triển khai thực tế:** AI chạy trên RunPod Serverless (endpoint load balancing, GPU 16–24 GB, số worker tối thiểu 0), image đóng sẵn trọng số Florence-2-large. Worker đang bật trả kết quả khoảng 4–8 s; worker phải khởi động lại khoảng 9–19 s (đo thử 06/11/2026). Backend có `ai-service.cold-start-retries` để thử lại khi worker chưa sẵn sàng.
 
 ### 6.4 Learning flow (BF-08, BF-10)
 
@@ -528,7 +539,7 @@ Mobile request upload URL
 | Shop/Economy | Mobile | Shop browse/buy, inventory, equip | Learner |
 | Notification | Mobile | Notification list/read, device token, settings | Learner |
 | Admin | CMS | User mgmt, dict CRUD, topic, template, game config, stats, feedback | Admin |
-| AI Service (Internal) | Backend only | POST /api/v1/detect, GET /health | Internal/`X-Service-Token` |
+| AI Service (Internal) | Backend only | POST /api/v1/detect-url, /api/v1/detect-async; GET /health, /ping | Internal/`X-Service-Token` (+ Bearer key của RunPod) |
 
 ### 7.2 Response và error envelope
 
@@ -536,25 +547,21 @@ Tất cả API public/mobile dùng JSON envelope thống nhất:
 
 ```json
 {
-  "success": true,
+  "statusCode": 200,
   "data": {},
-  "error": null,
-  "requestId": "uuid"
+  "error": null
 }
 ```
 
 ```json
 {
-  "success": false,
+  "statusCode": 503,
   "data": null,
-  "error": {
-    "code": "RECOGNITION_TIMEOUT",
-    "message": "AI service xử lý quá thời gian cho phép.",
-    "details": null
-  },
-  "requestId": "uuid"
+  "error": "AI_TIMEOUT"
 }
 ```
+
+`error` là mã lỗi dạng chuỗi (vd. `QUOTA_EXCEEDED`, `AI_QUEUE_FULL`, `VERSION_CONFLICT`); thông tin bổ sung, nếu có, nằm trong `data` (vd. hết quota trả `data = {limit, used, remaining, resetAt}`). Lỗi validation trả `error = "Validation failed"` và `data` là map `field → message`.
 
 **Error categories:**
 
@@ -646,7 +653,7 @@ Tất cả API public/mobile dùng JSON envelope thống nhất:
 | Môi trường | Công nghệ |
 | --- | --- |
 | Dev/Local | MinIO hoặc S3-compatible storage |
-| Production | Cloudflare R2 qua S3-compatible API |
+| Production | MinIO (container Docker trên máy chủ Oracle Cloud), truy cập qua S3 API |
 
 ### 10.2 Loại media
 
@@ -706,8 +713,8 @@ Mobile App Store / APK
   → HTTPS Backend API (public)
   → Managed MySQL/MariaDB (private)
   → Redis service (private)
-  → Cloudflare R2 private bucket
-  → FastAPI AI Service container/VM (private, GPU T4+)
+  → MinIO private bucket (container trên máy chủ Oracle)
+  → FastAPI AI Service trên RunPod Serverless GPU (gọi bằng service token + API key)
   → Mail provider production
   → Centralized logs/metrics/alerts
   → Swagger off/restricted
@@ -768,7 +775,7 @@ Mobile App Store / APK
 | **M1 — Core Auth & Vocabulary Lookup** | Mobile auth/profile/search/topic/vocabulary/flashcard basic · Backend auth/user/word/topic/storage · DB dictionary import (357K+ từ) · Swagger |
 | **M2 — Camera/Object Recognition MVP** | Camera/Detection UI · Recognition API (orchestrator) · FastAPI Florence-2 service · ObjectWordMapping · Scan image storage optional |
 | **M3 — Learning Engine** | Topic Template · Quiz API/UI · SRS engine (FSRS) · Progress aggregate · Notification (Push/In-app) · Learning events |
-| **M4 — Gamification & Production** | Mission/Badge/XP/Coin · Shop/Inventory · Leaderboard (Redis) · Admin CMS · R2 production · Observability/hardening |
+| **M4 — Gamification & Production** | Mission/Badge/XP/Coin · Shop/Inventory · Leaderboard (Redis) · Admin CMS · Triển khai Oracle Cloud + Jenkins · Observability/hardening |
 
 ### Milestone dependency
 
@@ -833,7 +840,7 @@ graph TD
 
 ```text
 vn.ptit.snapvocab
-├── config/                         (SecurityConfig, ApplicationProperties, CloudflareR2Properties, CorsConfig...)
+├── config/                         (SecurityConfig, ApplicationProperties, MinioProperties, CorsConfig...)
 ├── controller/                     (AuthenticationController, CollectionController, TopicController, WordController, ScanController, StorageController...)
 ├── domain/                         (Entity definitions & mappings)
 │   ├── Authority, User, RefreshToken
@@ -858,13 +865,13 @@ vn.ptit.snapvocab
 
 | # | Rủi ro | Ảnh hưởng | Kiểm soát |
 | --- | --- | --- | --- |
-| 1 | AI service chậm (15–30s), nghẽn GPU hoặc lỗi | Scan-to-learn gián đoạn | Hàng đợi giới hạn worker/GPU, quota 20 scan/ngày/Learner, timeout 60s (cấu hình), queued/loading UX, tách service riêng scale GPU |
+| 1 | AI service chậm (khởi động worker 9–19 s, mô hình ~5,6 s/ảnh trên T4), nghẽn GPU hoặc lỗi | Scan-to-learn gián đoạn | Hàng đợi giới hạn worker/GPU, quota 20 scan/ngày/Learner, timeout đọc 120 s (cấu hình), thử lại khi khởi động nguội, queued/loading UX, tách service riêng scale GPU |
 | 2 | Label AI không khớp dictionary Anh-Việt | Không tạo được từ học | ObjectWordMapping + synonym/manual mapping, dictionary miss state UI |
 | 3 | Dictionary lớn (357K+ từ) | Lookup/import chậm | Index DB, cache từ phổ biến (Redis), import batch với kiểm tra chất lượng |
 | 4 | Reward bị cộng trùng (retry) | Sai coin/XP/leaderboard | Idempotent event key, unique transaction, distributed lock nếu concurrent |
 | 5 | Leaderboard query nặng | Home/game chậm | Redis sorted set / snapshot cache, không full-scan aggregate |
 | 6 | Media bị public ngoài ý muốn | Lộ dữ liệu cá nhân | Private bucket, presigned URL TTL ≤ 15 phút, owner validation |
-| 7 | Florence-2 hallucination | Từ sai trên flashcard | Lọc từ điển + loại box quá nhỏ/lớn; CLIP xác thực (sàn 0.23) khi bật từ vựng nền; app hiển thị `reliability` |
+| 7 | Florence-2 hallucination (Precision ảnh thật 37,61%) | Từ sai trên flashcard | Làm sạch nhãn, lọc từ điển, loại box quá nhỏ/lớn; app hiển thị `reliability` và để Learner tự chọn từ lưu |
 | 8 | Vocabulary collapse khi fine-tune | Mất khả năng gọi từ mới | MVP giữ zero-shot; fine-tune kèm phép đo word-F1 hai chiều |
 | 9 | JWT/refresh flow sai | User logout bất ngờ hoặc rủi ro bảo mật | Test auth lifecycle đầy đủ, revoke refresh token đúng |
 | 10 | Secret bị commit | Rủi ro bảo mật | Dùng env/secret manager, scan secrets, không copy config thật vào docs |
@@ -893,14 +900,14 @@ vn.ptit.snapvocab
 - [x] Luồng scan-to-learn đầy đủ: camera → presigned upload → hàng đợi + poll → AI service (Florence-2) → reliability filter → label dedup → dictionary mapping (label, rồi headword) → personal vocabulary (TopicItem).
 - [x] Learning engine tách thành: Topic & Item Vocabulary, Flashcard & Template, Quiz, SRS (FSRS), Progress.
 - [x] Canonical model: Collection → Topic → TopicItem + Template + FsrsRecord. Không `SavedWord`/`UserWord`/`Deck`/`Note`/`Card`.
-- [x] AI pipeline: Florence-2 zero-shot (CLIP tùy chọn). Không YOLO, không SAM.
+- [x] AI pipeline: Florence-2-large zero-shot, OD + Tiled OD + Self-grounding. Không SAM, không CLIP; YOLOv8s chỉ là đường cơ sở khi đánh giá.
 - [x] SRS: FSRS trên FsrsRecord gắn cặp (user_id, topic_item_id) (card_state/due/stability/difficulty).
 - [x] Gamification (M4) và Admin CMS không chặn MVP M1–M3.
 - [x] Object storage: private bucket, presigned URL, backend sinh object key, orphan cleanup.
 - [x] JWT/refresh token, OTP safety, upload validation, media privacy được mô tả rõ.
 - [x] Redis: cache dictionary/ranking, leaderboard sorted set, summary cache — không là source of truth.
 - [x] OpenAPI/Swagger là thành phần bắt buộc; env-gated.
-- [x] Error envelope thống nhất: `{ success, data, error, requestId }`.
+- [x] Envelope thống nhất: `{ statusCode, data, error }`.
 - [x] Idempotency: reward/XP/coin và quiz check/complete dùng idempotency key.
 - [x] Security matrix bao phủ Guest/Learner/Admin.
 - [x] Rủi ro kiến trúc đã nhận diện và có phương án kiểm soát.

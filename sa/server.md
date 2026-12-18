@@ -3,7 +3,7 @@
 > Tài liệu server, môi trường triển khai và vận hành cho SnapVocab, được xây dựng dựa trên [specs.md](../spec/specs.md), [sa.md](./sa.md), [techstack.md](./techstack.md), [buss_mainflow.md](../spec/buss_mainflow.md), [phan_ra_phan_he_he_thong.md](../spec/phan_ra_phan_he_he_thong.md), [phan_ra_tinh_nang.md](../spec/phan_ra_tinh_nang.md) và [phan_ra_man_hinh.md](../spec/phan_ra_man_hinh.md).
 
 >
-> **Canonical sync (2026-08-23):** Source = [`../spec/specs.md`](../spec/specs.md). AI = Florence-2 zero-shot (+ CLIP tùy chọn; SAM đã gỡ) · Learning = Collection/Topic/TopicItem + Template + FsrsRecord · SRS = FSRS · Actors = Guest/Learner/Admin · FR: Game=09, Noti=10, Storage=11, OpenAPI=12, Admin=13 · 4 milestones.
+> **Canonical sync (2026-12-18):** Source = [`../spec/specs.md`](../spec/specs.md). AI = Florence-2-large zero-shot, ba nhánh OD + Tiled OD + Self-grounding; không SAM, không CLIP (xem [ai_recognition.md](../decisions/ai_recognition.md)) · Learning = Collection/Topic/TopicItem + Template + FsrsRecord · SRS = FSRS · Actors = Guest/Learner/Admin · FR: Game=09, Noti=10, Storage=11, OpenAPI=12, Admin=13 · 4 milestones.
 
 ---
 
@@ -12,10 +12,10 @@
 Mô tả cách tổ chức, triển khai và vận hành các thành phần server-side của SnapVocab:
 
 - **Backend API** (Spring Boot) — nghiệp vụ chính, auth, learning, gamification.
-- **AI Service** (FastAPI) — pipeline Florence-2 (CLIP tùy chọn) cho nhận diện vật thể.
+- **AI Service** (FastAPI) — pipeline Florence-2-large ba nhánh, chạy trên RunPod Serverless GPU.
 - **Database** (MySQL/MariaDB) — source of truth cho toàn bộ dữ liệu nghiệp vụ.
 - **Cache** (Redis/Redisson) — cache dictionary, leaderboard sorted set (chỉ dùng từ M3/M4).
-- **Object Storage** (Cloudflare R2 / MinIO) — lưu avatar, ảnh scan, tài nguyên vật phẩm.
+- **Object Storage** (MinIO) — lưu avatar, ảnh scan, ảnh huy hiệu, tài nguyên vật phẩm.
 - **Mail Provider** — OTP/email verification, reset password.
 - **API Documentation** (Swagger/OpenAPI) — kiểm thử và tích hợp mobile ↔ backend ↔ AI.
 - **Observability** — logging, monitoring, health checks, backup, cleanup.
@@ -57,8 +57,8 @@ Mô tả cách tổ chức, triển khai và vận hành các thành phần serv
           │          │          │          │          │
    ┌──────▼──────┐ ┌─▼────────┐│ ┌────────▼────────┐│ ┌─────────────────────────┐
    │ MySQL/      │ │ Redis    ││ │ Object Storage  ││ │ FastAPI AI Service      │
-   │ MariaDB     │ │ (Redisson│││ │ (R2 / MinIO)   ││ │ (Florence-2,CLIP opt.) │
-   │             │ │         )│││ │ S3-compatible   ││ │ Python · GPU T4+       │
+   │ MariaDB     │ │ (Redisson│││ │ (MinIO)        ││ │ (Florence-2-large)     │
+   │             │ │         )│││ │ S3-compatible   ││ │ RunPod Serverless GPU  │
    │ Source of   │ │ Cache,   │││ │ Private bucket  ││ │ Internal/private       │
    │  Truth      │ │ Ldrboard ││ │                 ││ │                         │
    └─────────────┘ └──────────┘│ └─────────────────┘│ └─────────────────────────┘
@@ -75,10 +75,10 @@ Mô tả cách tổ chức, triển khai và vận hành các thành phần serv
 | # | Thành phần | Runtime / Công nghệ | Vai trò | Public? |
 | --- | --- | --- | --- | :---: |
 | 1 | Backend API | Java 17, Spring Boot | REST API nghiệp vụ cho mobile & admin CMS | Có qua HTTPS |
-| 2 | AI Service | Python, FastAPI, Florence-2 (base/large) + CLIP ViT-B/32 (tùy chọn) | Nhận diện vật thể từ ảnh (zero-shot) | Không (Internal) |
+| 2 | AI Service | Python, FastAPI, Florence-2-large trên RunPod Serverless | Nhận diện vật thể từ ảnh (zero-shot) | Endpoint RunPod, yêu cầu API key + service token |
 | 3 | Database | MySQL/MariaDB | Lưu dữ liệu nghiệp vụ — source of truth | Không (Private) |
 | 4 | Cache | Redis/Redisson | Cache dictionary, leaderboard, home summary, rate limit | Không (Private) |
-| 5 | Object Storage | Cloudflare R2 (prod) / MinIO (dev), S3-compatible | Avatar, ảnh scan, tài nguyên vật phẩm | Không (Private bucket) |
+| 5 | Object Storage | MinIO (prod, container trên Oracle) / kho tương thích S3 (dev) | Avatar, ảnh scan, tài nguyên vật phẩm | Không (Private bucket) |
 | 6 | Mail Provider | SMTP hoặc transactional email API | OTP, xác thực email, reset password, security notice | Backend → outbound |
 | 7 | API Docs | Swagger/OpenAPI (Springdoc) | Tài liệu API backend cho mobile & AI tích hợp | Dev/staging; restricted prod |
 | 8 | Observability | Logs/metrics/alerts | Theo dõi lỗi, hiệu năng, bảo mật | Không (Internal) |
@@ -109,7 +109,7 @@ Expo Dev Client (mobile)
 | Swagger UI | Bật — test API tự do |
 | CORS | Cho phép origin dev (Expo tunnel / LAN IP) |
 | Object Storage | MinIO hoặc S3-compatible local |
-| AI Service | Florence-2-base trên CPU (`.env.example`); prod dùng `.env.gpu` trên GPU |
+| AI Service | Florence-2-base trên CPU (`.env.example`) để thử, hoặc trỏ `AI_SERVICE_URL` tới endpoint RunPod |
 | Dictionary | Import subset để test nhanh; full import khi cần test dictionary flow |
 | Mail | Sandbox — không gửi email thật |
 | Secrets | File `.env` local, **không** commit vào VCS |
@@ -123,7 +123,7 @@ Mobile build staging (Expo preview / APK)
   → HTTPS Backend API staging
   → Staging MySQL/MariaDB
   → Staging Redis
-  → Staging object bucket (R2 test hoặc MinIO staging)
+  → Staging object bucket (MinIO staging)
   → AI Service staging (GPU T4 — full pipeline)
   → Mail provider staging/test mode
   → Swagger UI: enabled
@@ -136,7 +136,7 @@ Mobile build staging (Expo preview / APK)
 | HTTPS | Bắt buộc (cert staging) |
 | Dữ liệu | Test data gần thật, **không** chứa thông tin nhạy cảm thật |
 | Dictionary | Full import (357K+ từ) |
-| AI Service | Cấu hình `.env.gpu` (Florence-2-large) trên GPU |
+| AI Service | Cấu hình `.env.serverless` (Florence-2-large) trên GPU |
 | Log level | Chi tiết hơn production nhưng **không** log secret/password/token/OTP |
 | Swagger UI | Bật — kiểm thử tích hợp end-to-end |
 | E2E test flows | Auth → scan → save word → flashcard → quiz → SRS → gamification → storage |
@@ -147,11 +147,11 @@ Mobile build staging (Expo preview / APK)
 
 ```text
 Mobile App Store / APK
-  → HTTPS Backend API (reverse proxy / load balancer)
-  → Managed MySQL/MariaDB (private network)
-  → Redis service (private network)
-  → Cloudflare R2 private bucket
-  → FastAPI AI Service container/VM (private network, GPU T4+)
+  → Cloudflare (DNS, CDN/WAF) → Nginx (HTTPS) trên máy chủ Oracle Cloud
+  → Backend API (container Docker, image từ GHCR, triển khai bằng Jenkins)
+  → MariaDB 10.11 và Redis chạy trực tiếp trên máy chủ (private)
+  → MinIO private bucket (container trên cùng máy chủ)
+  → FastAPI AI Service trên RunPod Serverless GPU (API key + service token)
   → Mail provider production (transactional email)
   → Centralized logs / metrics / alerts
   → Swagger UI: off hoặc restricted
@@ -163,12 +163,12 @@ Mobile App Store / APK
 | --- | --- |
 | HTTPS | Bắt buộc cho Backend API |
 | Private | Database, Redis, AI service **không** public trực tiếp |
-| Object Storage | Cloudflare R2 private bucket; truy cập qua presigned URL (TTL ≤ 15 phút) |
+| Object Storage | MinIO private bucket; presigned PUT 5 phút, presigned GET 30 phút |
 | Secrets | Quản lý bằng secret manager hoặc env variables an toàn |
 | Swagger UI | Tắt hoặc bảo vệ bằng IP allowlist / auth |
 | CORS | Chỉ allow origin cần thiết; không wildcard với credential |
 | Log | Structured logging (JSON); centralized aggregation |
-| Backup | Backup DB định kỳ; R2 lifecycle nếu cần |
+| Backup | Jenkins job `snapvocab-db-backup` sao lưu MariaDB hằng ngày lúc 07:00 (giờ Việt Nam) |
 | Monitoring | Error rate, latency, AI timeout, DB/Redis availability |
 
 ---
@@ -211,7 +211,7 @@ Tên endpoint cụ thể (bao gồm HTTP method, path, request/response payload)
 | **Shop (SS-14)** | Shop browse/buy, inventory, coin balance | Learner | M4 |
 | **Notification (SS-15)** | List/read notifications, device token register | Learner | M3 |
 | **Admin (SS-17)** | User mgmt, dict CRUD, topic, template, game config, dashboard | Admin | M4 |
-| **AI Service (SS-07)** | Backend → AI (Internal: `POST /api/v1/detect`, `GET /health`) | Internal | M2 |
+| **AI Service (SS-07)** | Backend → AI (`POST /api/v1/detect-url`, `/api/v1/detect-async`, `GET /health`, `/ping`); AI → Backend webhook `POST /api/webhooks/scan` | Internal / HMAC | M2 |
 
 ### 4.3 API response envelope
 
@@ -219,27 +219,21 @@ Tất cả backend API trả JSON envelope thống nhất (NFR §12 — specs.md
 
 ```json
 {
-  "success": true,
-  "data": { },
-  "error": null,
-  "requestId": "uuid-v4"
+  "statusCode": 200,
+  "data": {},
+  "error": null
 }
 ```
-
-Error response:
 
 ```json
 {
-  "success": false,
+  "statusCode": 503,
   "data": null,
-  "error": {
-    "code": "RECOGNITION_TIMEOUT",
-    "message": "AI service xử lý quá thời gian cho phép.",
-    "details": null
-  },
-  "requestId": "uuid-v4"
+  "error": "AI_TIMEOUT"
 }
 ```
+
+`error` là mã lỗi dạng chuỗi (vd. `QUOTA_EXCEEDED`, `AI_QUEUE_FULL`, `VERSION_CONFLICT`); thông tin bổ sung, nếu có, nằm trong `data` (vd. hết quota trả `data = {limit, used, remaining, resetAt}`). Lỗi validation trả `error = "Validation failed"` và `data` là map `field → message`.
 
 ### 4.4 Backend configuration
 
@@ -250,7 +244,7 @@ Error response:
 | **Redis** | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Password nếu môi trường yêu cầu |
 | **JWT** | `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL` | Secret đủ mạnh, rotate được |
 | **Mail** | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | SMTP hoặc API provider |
-| **Storage** | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`, `STORAGE_REGION`, `PRESIGNED_URL_TTL` | R2/MinIO/S3-compatible |
+| **Storage** | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`, `STORAGE_REGION`, `PRESIGNED_URL_TTL` | MinIO/S3-compatible |
 | **AI Service** | `AI_SERVICE_URL`, `AI_SERVICE_READ_TIMEOUT_MS`, `AI_SERVICE_TOKEN` | Timeout 60s (prod) / 120s (dev) |
 | **Scan** | `scan.quota-per-day`, `scan.zone`, `scan.workers`, `scan.queue-capacity`, `scan.stale-margin-seconds`, `scan.min-reliability` | Trong `application.yaml`; mặc định 20 / Asia/Ho_Chi_Minh / 1 / 3 / 30 / LOW |
 | **Upload** | `MAX_AVATAR_SIZE`, `MAX_SCAN_SIZE`, `ALLOWED_IMAGE_TYPES` | Avatar ≤ 5MB, scan ≤ 10MB |
@@ -275,19 +269,20 @@ Error response:
 | Runtime | Python 3.10+ |
 | Framework | FastAPI |
 | Server | Uvicorn, **1 process** (model nạp một lần, dùng chung) |
-| Model | Florence-2-base (CPU/dev) hoặc Florence-2-large (GPU, `.env.gpu`); CLIP ViT-B/32 chỉ nạp khi bật từ vựng nền |
+| Model | Florence-2-large (production, `.env.serverless`, trọng số đóng sẵn trong image); Florence-2-base chỉ để chạy thử trên CPU (`.env.example`); CLIP không được nạp |
 | Mode | Zero-shot (không fine-tune trong MVP) |
-| Thời gian | Florence-2-base, OD + self-grounding: ~35–45s/ảnh trên CPU; GPU nhanh hơn nhiều |
+| Thời gian | Tesla T4: trung bình 5,565 s/ảnh (P95 bộ ảnh tự chụp 7,781 s); RunPod: ~4–8 s khi worker đang bật, ~9–19 s khi phải khởi động (đo thử 06/11/2026) |
 | Đồng thời | 1 ảnh tại một thời điểm (semaphore); request thêm xếp hàng trong AI service |
 | API visibility | Internal/private — **không** public trực tiếp |
 
 ### 5.2 Pipeline xử lý
 
 ```text
-Input Image (multipart từ backend)
-  → Xoay theo EXIF, resize cạnh dài ≤ MAX_INPUT_SIZE
-  → Florence-2: <OD> + self-grounding            (mặc định)
-      [+ tiled OD, dense caption, từ vựng nền + CLIP — bật qua biến môi trường]
+Input Image (tải từ image_url — presigned GET của MinIO)
+  → Xoay theo EXIF, resize cạnh dài ≤ MAX_INPUT_SIZE (1.400 px)
+  → Florence-2-large: <OD> toàn ảnh + <OD> trên 4 ô (1 batch) + self-grounding (2 lượt)
+      [dense caption, từ vựng nền + CLIP có trong mã nhưng tắt]
+  → Làm sạch nhãn bằng WordNet/NLTK
   → Loại box < MIN_BOX_AREA_RATIO (0,4%) hoặc > MAX_BOX_AREA_RATIO (85%)
   → Lọc nhãn theo từ điển (WordNet)
   → NMS 2 tầng + mỗi nhãn giữ 1 box
@@ -297,9 +292,15 @@ Input Image (multipart từ backend)
 
 ### 5.3 Internal API contract
 
-**POST `/api/v1/detect`** — Nhận diện vật thể
+**POST `/api/v1/detect-url`** — Nhận diện vật thể (backend dùng ở chế độ đồng bộ)
 
-Input: `multipart/form-data`, field `file` (`image/jpeg`, `image/png`, `image/webp`, ≤ `MAX_UPLOAD_MB`).
+Input: JSON `{"image_url": "<presigned GET URL>"}`. AI tải ảnh (timeout 15 s), chỉ nhận `image/jpeg`, `image/png`, `image/webp`, ≤ `MAX_UPLOAD_MB`. Tải lỗi → `502 MODEL_ERROR`.
+
+**POST `/api/v1/detect-async`** — Nhận diện bất đồng bộ (khi backend đặt `ai-service.callback-url`)
+
+Input: JSON `{"request_id", "image_url", "callback_url"}` → `202 {"request_id", "status": "QUEUED"}`. Hàng đợi đầy (`MAX_QUEUE_SIZE`, mặc định 4) → `503 QUEUE_FULL`. Xử lý xong AI `POST` tới `callback_url` với `X-Webhook-Timestamp`, `X-Webhook-Signature` = HMAC-SHA256(`timestamp + "." + rawBody`), body `{request_id, status: DONE|FAILED, model_version, processing_time_ms, image_width, image_height, detections[]}` hoặc `{request_id, status: FAILED, error_code, error_message}`; thử lại tối đa 3 lần khi lỗi mạng hoặc 5xx.
+
+**POST `/api/v1/detect`** — giữ cho endpoint đồng bộ cũ: `multipart/form-data`, field `file`. Output giống `detect-url`.
 
 | Header | Bắt buộc | Mô tả |
 | --- | --- | --- |
@@ -311,7 +312,7 @@ Output:
 | Field | Type | Mô tả |
 | --- | --- | --- |
 | `request_id` | string | Trả lại `X-Request-Id` |
-| `model_version` | string | Model + các bước bật, vd `Florence-2-base/od+self` |
+| `model_version` | string | Model + các bước bật, vd `Florence-2-large/od+tiled+self` |
 | `processing_time_ms` | int | Thời gian chạy model, không tính thời gian xếp hàng |
 | `detections[]` | array | Danh sách object (rỗng nếu không nhận diện được — **không** phải lỗi) |
 | `detections[].label` | string | Nhãn tiếng Anh, đã qua lọc từ điển |
@@ -332,9 +333,13 @@ Error response — luôn có dạng `{"error": {"code": "...", "message": "..."}
 | 400 / 413 / 415 | `INVALID_IMAGE` | Không giải mã được / quá dung lượng / sai định dạng | `INVALID_IMAGE` |
 | 401 | `UNAUTHORIZED` | Thiếu hoặc sai `X-Service-Token` | `AI_ERROR` (sai cấu hình) |
 | 503 | `MODEL_NOT_READY` | Model đang nạp | `AI_UNAVAILABLE` |
+| 503 | `QUEUE_FULL` | Hàng đợi bất đồng bộ đầy | `AI_QUEUE_FULL` |
+| 502 | `MODEL_ERROR` | Không tải được ảnh từ storage | `AI_ERROR` |
 | 500 | `MODEL_ERROR` | Lỗi khi chạy model (vd. CUDA out of memory) | `AI_ERROR` |
 
-Không kết nối được hoặc hết thời gian kết nối → `AI_UNAVAILABLE`; hết thời gian đọc (`ai-service.read-timeout-ms`) → `AI_TIMEOUT`.
+Không kết nối được, hết thời gian kết nối hoặc lỗi gateway của RunPod (phản hồi không đúng dạng JSON của AI) → `AI_UNAVAILABLE`; hết thời gian đọc (`ai-service.read-timeout-ms`) → `AI_TIMEOUT`. Hai mã này được thử lại `ai-service.cold-start-retries` lần.
+
+**GET `/ping`** — dành cho RunPod load balancer: `200` đã nạp model, `204` đang nạp, `503` nạp lỗi.
 
 **GET `/health`** — Health check (không cần token)
 
@@ -343,7 +348,7 @@ Không kết nối được hoặc hết thời gian kết nối → `AI_UNAVAIL
   "status": "ok",
   "device": "cuda",
   "gpu_available": true,
-  "model_version": "Florence-2-base/od+self",
+  "model_version": "Florence-2-large/od+tiled+self",
   "florence_loaded": true,
   "clip_loaded": false
 }
@@ -358,10 +363,10 @@ Không kết nối được hoặc hết thời gian kết nối → `AI_UNAVAIL
 | Network | Không public trực tiếp cho mobile; chỉ backend gọi. CORS mặc định tắt |
 | Auth | `SERVICE_TOKEN` (AI) = `ai-service.service-token` (backend, env `AI_SERVICE_TOKEN`); bắt buộc nếu cổng AI ra được mạng ngoài |
 | Input | Giới hạn 10MB ở cả backend (`ai-service.max-upload-mb`) và AI (`MAX_UPLOAD_MB`) |
-| Timeout | Backend chờ AI tối đa 60s ở prod (120s ở dev), đổi qua `AI_SERVICE_READ_TIMEOUT_MS`; mobile poll tối đa 90s |
+| Timeout | Backend chờ AI tối đa 120 s (mặc định ở dev và prod), đổi qua `AI_SERVICE_READ_TIMEOUT_MS`; mobile poll mỗi 2,5 s |
 | Logging | Log `request_id`, `model_version`, số object, `time_ms`, lỗi; backend log cùng `requestId` (MDC) |
 | Storage | **Không** lưu ảnh trong AI service |
-| Scaling | 1 process/GPU; khuyến nghị Spot Instance hoặc Serverless GPU (scale-to-0) |
+| Scaling | 1 process/GPU, 1 ảnh tại một thời điểm; RunPod Serverless tự tăng worker theo yêu cầu, tối thiểu 0 |
 | Failover | Mọi lỗi AI thành mã lỗi scan có nghĩa; job `FAILED` không tính quota |
 
 ### 5.5 AI configuration
@@ -371,13 +376,17 @@ Chi tiết và số đo ở `ai-service/README.md`. Các biến chính:
 | Biến | Mặc định | Mô tả |
 | --- | --- | --- |
 | `DEVICE` | `cuda` | `cuda` / `cpu` / `auto` |
-| `FLORENCE_MODEL_ID` | `microsoft/Florence-2-base` | `Florence-2-large` trong `.env.gpu` |
-| `CLIP_MODEL_ID` | `openai/clip-vit-base-patch32` | Chỉ nạp khi `ENABLE_BASE_VOCAB=true` |
-| `ENABLE_SELF_GROUNDING` | `true` | Giá trị tốt nhất trên thời gian |
-| `ENABLE_TILED_OD` / `ENABLE_DENSE_CAPTION` / `ENABLE_BASE_VOCAB` | `false` | Tăng độ phủ, tốn thêm thời gian |
+| `FLORENCE_MODEL_ID` | `microsoft/Florence-2-base` | **Production:** `microsoft/Florence-2-large` (`.env.serverless`) |
+| `CLIP_MODEL_ID` | `openai/clip-vit-base-patch32` | Chỉ nạp khi `ENABLE_BASE_VOCAB=true`; production tắt |
+| `ENABLE_SELF_GROUNDING` | `true` | Production: `true` |
+| `ENABLE_TILED_OD` | `false` | Production: `true` |
+| `ENABLE_DENSE_CAPTION` / `ENABLE_BASE_VOCAB` / `ENABLE_EXTRA_VOCAB` | `false` | Production: `false` |
+| `RETURN_ANNOTATED_IMAGE` | `true` | Production: `false` (app tự vẽ box) |
+| `MAX_QUEUE_SIZE` | `4` | Số job tối đa của `detect-async` |
+| `WEBHOOK_SECRET` | trống | Khóa ký webhook; trống thì dùng `SERVICE_TOKEN` |
 | `FLORENCE_NUM_BEAMS` | `3` | Hạ xuống 1 nhanh hơn 24% nhưng mất 46% nhãn đúng |
 | `FLORENCE_BATCH_SIZE` | `4` | Hạ trước tiên khi gặp CUDA OOM |
-| `MAX_INPUT_SIZE` | `1400` | Chỉ có tác dụng khi bật tiled OD |
+| `MAX_INPUT_SIZE` | `1400` | Cạnh dài tối đa sau resize; có ích khi bật tiled OD |
 | `MAX_UPLOAD_MB` | `10` | Giới hạn ảnh đầu vào |
 | `RELIABILITY_BY_SOURCE` | xem §5.3 | JSON map `source → reliability` |
 | `RETURN_ANNOTATED_IMAGE` | `true` | Tắt khi mobile đã chuyển hẳn sang luồng mới |
@@ -404,7 +413,7 @@ Chi tiết và số đo ở `ai-service/README.md`. Các biến chính:
 | **Identity** | `users`, `authorities`, `refresh_tokens`, `otp_tokens` | SS-03 |
 | **Dictionary** | `words`, `definitions`, `translations`, `pronunciations`, `word_relations`, `object_word_mappings` | SS-04 |
 | **Topic & Vocabulary** | `collections`, `topics`, `topic_items`, `schemas`, `schema_attribute_groups`, `schema_attributes`, `topic_item_attribute_groups`, `topic_item_attribute_values` | SS-05, SS-08 |
-| **Recognition** | `image_recognition_requests`, `recognition_results`, `detected_objects`, `scan_histories` | SS-06 |
+| **Recognition** | `scan_requests`, `scan_detections` | SS-06 |
 | **Template & SRS** | `templates`, `template_elements`, `template_fields`, `fsrs_records` | SS-09, SS-11 |
 | **Quiz** | PLANNED — chưa chốt tên bảng; persistence contract: [database.md](../db/database.md) §3A | SS-10 |
 | **Progress** | `learning_events` (aggregate query trực tiếp từ `fsrs_records`, streak trên `users`) | SS-12 |
@@ -491,8 +500,8 @@ Chi tiết và số đo ở `ai-service/README.md`. Các biến chính:
 
 | Môi trường | Công nghệ | Ghi chú |
 | --- | --- | --- |
-| Dev/Local | MinIO hoặc S3-compatible storage | Mô phỏng R2/S3 |
-| Production | Cloudflare R2 qua S3-compatible API | Bucket private |
+| Dev/Local | Kho tương thích S3 qua `compose.dev.yml` | Cùng code path với production |
+| Production | MinIO (container trên máy chủ Oracle Cloud) | Bucket private |
 
 ### 8.2 Bucket policy
 
@@ -558,11 +567,11 @@ Chi tiết và số đo ở `ai-service/README.md`. Các biến chính:
 
 | Biến | Mô tả |
 | --- | --- |
-| `STORAGE_ENDPOINT` | R2/MinIO endpoint URL |
+| `STORAGE_ENDPOINT` | MinIO/S3 endpoint URL |
 | `STORAGE_BUCKET` | Tên bucket |
 | `STORAGE_ACCESS_KEY` | Access key |
 | `STORAGE_SECRET_KEY` | Secret key |
-| `STORAGE_REGION` | Region (VD: `auto` cho R2) |
+| `STORAGE_REGION` | Region của kho S3 |
 | `PRESIGNED_UPLOAD_TTL` | TTL presigned upload URL (s) |
 | `PRESIGNED_ACCESS_TTL` | TTL presigned download URL (s) |
 | `MAX_AVATAR_SIZE_BYTES` | Giới hạn avatar |
@@ -623,8 +632,9 @@ Backend API là **cổng public duy nhất**. Mobile và CMS **không** gọi tr
 ```text
 Backend API ──→ MySQL/MariaDB     (JDBC, private network)
 Backend API ──→ Redis              (Redis protocol, private network)
-Backend API ──→ Object Storage     (S3-compatible API, private network hoặc public endpoint R2)
-Backend API ──→ AI Service         (HTTP, private network hoặc service token)
+Backend API ──→ Object Storage     (S3 API tới MinIO trên cùng máy chủ)
+Backend API ──→ AI Service         (HTTPS tới RunPod, API key + service token)
+AI Service  ──→ Backend API        (webhook có chữ ký HMAC, khi bật chế độ bất đồng bộ)
 Backend API ──→ Mail Provider      (SMTP/API, outbound)
 ```
 
@@ -665,7 +675,7 @@ Mobile ──→ Object Storage: GET presignedUrl (download binary)
 | 5 | OTP safety | TTL ≤ 10m, max 5 attempts, resend ≥ 60s, one-time use, **không** log (NFR §3) |
 | 6 | Authorization | Learner chỉ dữ liệu cá nhân; Admin API yêu cầu `ROLE_ADMIN` (NFR §2) |
 | 7 | File upload | Validate MIME allowlist ảnh; avatar ≤ 5MB, scan ≤ 10MB; object key backend sinh (NFR §5) |
-| 8 | Privacy | Bucket private; presigned URL TTL ≤ 15 phút; ảnh scan/avatar không public mặc định (NFR §6) |
+| 8 | Privacy | Bucket private; presigned PUT 5 phút, GET 30 phút; ảnh scan không public (NFR §6) |
 | 9 | AI service | Internal/private; service token nếu public network (NFR §1) |
 | 10 | Idempotency | Reward/XP/coin/mission claim + quiz check/pair attempt/complete dùng idempotency key; retry không chấm/cộng trùng (NFR §4) |
 | 11 | Swagger | Bật dev/staging; production tắt hoặc bảo vệ IP/auth (NFR §1) |
@@ -701,7 +711,7 @@ Mobile ──→ Object Storage: GET presignedUrl (download binary)
 | Database | DB query/connection test | Backend | Kết nối database |
 | Redis | Redis PING | Backend | Kết nối Redis |
 | Storage | Presigned URL test hoặc bucket HEAD | Backend | Object storage accessible |
-| AI service | Backend → `GET /api/health` | Backend + AI | AI model loaded + ready |
+| AI service | `GET /health` (trạng thái model) và `GET /ping` (RunPod load balancer) | AI | AI model loaded + ready |
 | Mail | Config validation / test send (dev/staging) | Backend | Mail provider hợp lệ |
 
 ### 12.2 Readiness policy
@@ -784,7 +794,7 @@ Mobile ──→ Object Storage: GET presignedUrl (download binary)
 | Dữ liệu | Chiến lược |
 | --- | --- |
 | Database | Backup định kỳ (daily cho production); kiểm thử restore trước demo |
-| Object storage | Versioning/lifecycle nếu R2 hỗ trợ; metadata DB là nguồn tham chiếu |
+| Object storage | Ảnh nằm trên MinIO; metadata DB là nguồn tham chiếu; chưa có job dọn ảnh `scans/` cũ |
 | Redis | **Không** bắt buộc backup (cache); leaderboard rebuild từ DB/events |
 | Dictionary source | Lưu import script/source file để tái import khi cần |
 | Configuration | VCS (không secrets); secrets trong secret manager |
@@ -834,11 +844,10 @@ commit / PR
 ```text
 commit / PR
   → Install Python dependencies
-  → Pytest: model load smoke → inference sample image → error handling
-  → Package container (Docker)
-  → Deploy staging
-  → Backend integration test (POST /api/v1/detect với ảnh test)
-  → Deploy production (khi được duyệt)
+  → unittest: pipeline (khử trùng, lọc nhãn, reliability) + API (detect, detect-url, detect-async, webhook)
+  → Build Docker image (đóng sẵn trọng số Florence-2-large + NLTK)
+  → Tạo release GitHub → RunPod Serverless build image mới
+  → Kiểm tra /ping, /health và một lượt quét thật từ app
 ```
 
 ### 15.3 Mobile App
@@ -884,8 +893,8 @@ Schema change
 
 ### 16.2 AI Service
 
-- [ ] Model weights (Florence-2; CLIP nếu bật từ vựng nền) loaded thành công — `GET /health` trả `status = ok`
-- [ ] Health endpoint (`GET /api/health`) trả modelLoaded=true
+- [ ] Model weights (Florence-2-large, đóng sẵn trong image) loaded thành công — `GET /health` trả `status = ok`, `florence_loaded = true`
+- [ ] `GET /ping` trả `200` để RunPod load balancer chuyển request tới worker
 - [ ] Inference endpoint hoạt động với ảnh test (trả objects)
 - [ ] Timeout và max image size được cấu hình
 - [ ] Log requestId/processingTimeMs hoạt động
@@ -983,7 +992,7 @@ Schema change
 | 8 | Reward cộng trùng do retry | Sai coin/XP/leaderboard | Idempotent event key + unique transaction |
 | 9 | AI label không khớp dictionary | Không tạo được TopicItem từ scan | ObjectWordMapping + synonym table, dictionary miss state UI |
 | 10 | Database connection pool exhausted | API timeout hàng loạt | Monitor pool size, optimize slow queries, connection timeout |
-| 11 | R2/MinIO CORS misconfigured | Mobile upload fail | Bucket CORS policy cho presigned URL origin |
+| 11 | MinIO CORS misconfigured | Mobile upload fail | Bucket CORS policy cho presigned URL origin |
 | 12 | JWT secret weak/leaked | Token giả mạo | Secret đủ mạnh, rotate được, monitor unusual auth patterns |
 
 ---
@@ -995,7 +1004,7 @@ Schema change
 | **M1 — Core Auth & Vocabulary** | Backend API (auth, user, word, topic, storage, vocabulary, flashcard basic) · MySQL + dictionary import · Redis (cache) · MinIO/S3 (avatar) · Mail provider · Swagger |
 | **M2 — Camera/Recognition** | AI Service (Florence-2 trên GPU) · Recognition API · Storage (scan image) · ObjectWordMapping |
 | **M3 — Learning Engine** | Quiz API · SRS engine (FSRS) · Progress aggregate · Notification service (Push + In-app) · Template CRUD |
-| **M4 — Gamification & Production** | Gamification/Shop/Leaderboard APIs · Redis sorted set · Admin CMS APIs · Cloudflare R2 production · Hardening (security, observability, CI/CD) |
+| **M4 — Gamification & Production** | Gamification/Shop/Leaderboard APIs · Redis sorted set · Admin CMS APIs · MinIO + Jenkins trên Oracle Cloud · Hardening (security, observability, CI/CD) |
 
 ---
 

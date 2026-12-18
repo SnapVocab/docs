@@ -44,16 +44,16 @@
 | F-RECOG-02 | Gallery pick                          | M   | MIME/size validate client (ảnh, ≤ 10MB) + server                                         |
 | F-RECOG-03 | Android overlay bubble                | C   | Floating widget chụp/quét từ app khác; stretch feature, không chặn MVP                   |
 | F-RECOG-04 | Submit recognition                    | M   | `POST /api/scan` trả `202` + requestId ngay; kiểm tra key/size rồi quota trước khi nhận job; UX loading/cancel |
-| F-RECOG-05 | AI Florence-2 pipeline                | M   | OD + self-grounding; trả label, headword, source, reliability, box; không SAM/crop |
+| F-RECOG-05 | AI Florence-2 pipeline                | M   | Florence-2-large: OD + Tiled OD + Self-grounding; trả label, headword, source, reliability, box; không SAM/CLIP/crop |
 | F-RECOG-06 | Backend recognition filter            | M   | Lọc theo `scan.min-reliability` cấu hình được (lớp bảo vệ cuối) |
 | F-RECOG-07 | Multi-object result UI                | S   | Hiển thị nhiều object; Learner chọn từng object để lưu                                   |
 | F-RECOG-08 | Label deduplication                   | M   | AI giữ 1 box / label (box điểm cao nhất); tránh trả từ vựng lặp                          |
 | F-RECOG-09 | No-object / low-reliability / AI error | M   | error.code + message thân thiện + CTA retry/thử ảnh khác; app không crash                |
 | F-RECOG-10 | Word mapping                          | M   | Ánh xạ label → Word: tra nguyên nhãn, rồi `headword`; `word = null` nếu thiếu mục; tra lúc đọc kết quả |
-| F-RECOG-11 | Save from scan                        | M   | Tạo TopicItem + FsrsRecord trong Topic cá nhân (source=SCAN); xem BF-07, F-VOCAB         |
-| F-RECOG-12 | Scan history                          | S   | Metadata đã lưu trong `scan_requests`; API lịch sử (`GET /api/scan/history`) và retention 30 ngày (ARC-13) chưa triển khai |
+| F-RECOG-11 | Save from scan                        | M   | `POST /api/topics/{id}/items?scanRequestId=…` tạo TopicItem trong Topic cá nhân, lưu `source_scan_id`; xem BF-07, F-VOCAB |
+| F-RECOG-12 | Scan history                          | S   | `GET /api/scan/history` (phân trang, tối đa 50/trang, kèm 4 từ xem trước và ảnh khi DONE) đã triển khai; retention 30 ngày (ARC-13) chưa triển khai |
 | F-RECOG-13 | Daily scan quota                      | M   | Mặc định 20 scan/ngày/Learner, đếm từ `scan_requests` (status ≠ FAILED); `GET /api/scan/quota`; hết lượt trả `QUOTA_EXCEEDED` kèm remaining/resetAt |
-| F-RECOG-14 | Recognition queue                     | M   | Hàng đợi trong bộ nhớ (1 worker, tối đa 3 job chờ); PENDING→PROCESSING→DONE/FAILED; poll `GET /api/scan/{requestId}`; timeout giao diện 90s |
+| F-RECOG-14 | Recognition queue                     | M   | Hàng đợi trong bộ nhớ (1 worker, tối đa 3 job chờ); PENDING→PROCESSING→DONE/FAILED; poll `GET /api/scan/{requestId}` mỗi 2,5 s; timeout giao diện 90s |
 | F-RECOG-15 | Báo cáo thiếu từ                      | S   | Gửi nhãn từ chưa có trong từ điển vào Feedback queue cho Admin xử lý                     |
 
 **Business rules:**
@@ -303,7 +303,7 @@
 **Công nghệ:**
 
 - Dev/Local: MinIO hoặc S3-compatible
-- Production: Cloudflare R2 qua S3-compatible API
+- Production: MinIO (container trên máy chủ Oracle Cloud), S3 API
 
 **Business rules:**
 
@@ -328,7 +328,7 @@
 **Business rules:**
 
 1. Không hardcode secrets hoặc thông tin môi trường thật trong tài liệu API.
-2. Response envelope: `{ success, data, error, requestId }`.
+2. Response envelope: `{ statusCode, data, error }` (`error` là mã lỗi dạng chuỗi).
 
 ---
 
@@ -347,7 +347,7 @@
 | F-ADM-07 | System template management    | M   | Admin CRUD System Templates; Learner không sửa/xóa system template                    |
 | F-ADM-08 | Gamification config           | S   | Admin CRUD: Missions, Badges, Shop Items, XP reward rules (Badges: release đầu chỉ seed/migration, release tiếp theo có Admin xem, sửa hiển thị, Bật/Tắt — [badges.md](../decisions/badges.md) PD-BDG-10, PD-BDG-13a) |
 | F-ADM-09 | Feedback queue                | C   | Xem báo lỗi từ Learner (từ vựng sai, nhận diện sai); cập nhật trạng thái xử lý        |
-| F-ADM-10 | Stats dashboard               | S   | Biểu đồ: users active, lượt dùng AI service, dung lượng R2/S3, tổng quan hệ thống     |
+| F-ADM-10 | Stats dashboard               | S   | Biểu đồ: users active, lượt dùng AI service, dung lượng storage, tổng quan hệ thống   |
 
 **Admin CMS chạy độc lập, không nằm trong Mobile App.**
 
@@ -451,7 +451,7 @@ gantt
 ## 18. Checklist
 
 - [x] FR IDs khớp specs: Auth=01, Recog=02, Dict=03, Vocab=04, Flash=05, Quiz=06, SRS=07, Progress=08, Game=09, Noti=10, Storage=11, OpenAPI=12, Admin=13
-- [x] AI pipeline: Florence-2 zero-shot (CLIP tùy chọn). Không YOLO, không SAM.
+- [x] AI pipeline: Florence-2-large zero-shot, OD + Tiled OD + Self-grounding. Không SAM, không CLIP; YOLOv8s chỉ là đường cơ sở khi đánh giá ([ai_recognition.md](../decisions/ai_recognition.md)).
 - [x] Không `SavedWord`/`UserWord` — Canonical: Collection → Topic → TopicItem + Template + FsrsRecord
 - [x] SRS: FSRS trên FsrsRecord gắn cặp (user_id, topic_item_id)
 - [x] Milestone M1–M4 mapping đầy đủ

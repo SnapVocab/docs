@@ -133,7 +133,7 @@ Web application nội bộ (tách biệt với Mobile App) dành cho Admin quả
 - Quản lý Topic Template hệ thống
 - Quản lý gamification: Missions, Badges, Shop Items, XP config (Badges: release tiếp theo có Admin xem, sửa hiển thị, Bật/Tắt — [badges.md](../decisions/badges.md) PD-BDG-10, PD-BDG-13a)
 - Xem Feedback/báo lỗi từ người dùng
-- Dashboard thống kê: users active, lượt dùng AI, dung lượng R2/S3
+- Dashboard thống kê: users active, lượt dùng AI, dung lượng storage
 
 ### Trace
 
@@ -386,35 +386,39 @@ Recognition (Backend)
 
 ### Mô tả
 
-Service **độc lập** (Python FastAPI) chạy pipeline nhận diện từ vựng mở (open-vocabulary) dựa trên Florence-2 ở chế độ zero-shot. Nhận ảnh từ backend, trả danh sách đối tượng đã lọc theo từ điển. CLIP chỉ dùng khi bật bước từ vựng nền; SAM đã gỡ bỏ.
+Service **độc lập** (Python FastAPI) chạy pipeline nhận diện từ vựng mở (open-vocabulary) dựa trên Florence-2 ở chế độ zero-shot. Nhận đường dẫn ảnh từ backend, trả danh sách đối tượng đã lọc theo từ điển. Chạy trên RunPod Serverless GPU; không dùng SAM, CLIP. Chi tiết: [ai_recognition.md](../decisions/ai_recognition.md).
 
 ### Công nghệ
 
 | Thành phần | Công nghệ |
 | ---------- | --------- |
 | Framework | Python FastAPI, Uvicorn 1 process |
-| Models | Florence-2-base (CPU/dev) hoặc Florence-2-large (GPU); CLIP ViT-B/32 tùy chọn |
-| Pipeline mặc định | `<OD>` + self-grounding; tiled OD / dense caption / từ vựng nền bật qua env |
-| Phần cứng | CPU chạy được (~35–45s/ảnh với base); GPU ≥ 4GB VRAM cho large |
+| Models | Florence-2-large (production); Florence-2-base chỉ để chạy thử trên CPU |
+| Pipeline production | `<OD>` toàn ảnh + `<OD>` trên 4 ô + self-grounding (4 lượt generate); dense caption / từ vựng nền tắt |
+| Phần cứng | RunPod Serverless GPU 16–24 GB, scale-to-zero; T4 trung bình 5,565 s/ảnh |
 | Đồng thời | 1 ảnh tại một thời điểm (semaphore) |
 
 ### Chức năng chính
 
-- Nhận ảnh multipart từ backend (không nhận trực tiếp từ mobile); kiểm tra `X-Service-Token` nếu đặt `SERVICE_TOKEN`
-- Xoay ảnh theo EXIF, resize
-- Florence-2: `<OD>` + self-grounding
+- Nhận `image_url` (presigned GET của MinIO) từ backend rồi tự tải ảnh (không nhận trực tiếp từ mobile); kiểm tra `X-Service-Token` nếu đặt `SERVICE_TOKEN`
+- Xoay ảnh theo EXIF, resize cạnh dài ≤ 1.400 px
+- Florence-2-large: `<OD>` toàn ảnh + `<OD>` trên 4 ô + self-grounding; làm sạch nhãn bằng WordNet/NLTK
 - Loại box quá nhỏ/quá lớn; lọc nhãn theo từ điển (WordNet); NMS 2 tầng; 1 box / nhãn
 - Gắn `headword` (từ cuối, dạng số ít) và `reliability` (theo `source`)
 - Không có vật thể → danh sách rỗng, **không** phải lỗi
-- Lỗi có cấu trúc: `INVALID_REQUEST`, `INVALID_IMAGE`, `UNAUTHORIZED`, `MODEL_NOT_READY`, `MODEL_ERROR`
+- Lỗi có cấu trúc: `INVALID_REQUEST`, `INVALID_IMAGE`, `UNAUTHORIZED`, `MODEL_NOT_READY`, `QUEUE_FULL`, `MODEL_ERROR`
+- Chế độ bất đồng bộ: nhận job, xử lý xong gọi webhook backend có chữ ký HMAC-SHA256
 - Logging: `request_id`, `model_version`, số object, thời gian xử lý
 
 ### API Endpoints (Internal)
 
 | Method | Endpoint | Mô tả |
 | ------ | -------- | ----- |
-| POST | `/api/v1/detect` | Nhận ảnh (field `file`), trả danh sách detected objects |
+| POST | `/api/v1/detect-url` | Nhận `{image_url}`, trả danh sách detected objects (đồng bộ) |
+| POST | `/api/v1/detect-async` | Nhận `{request_id, image_url, callback_url}`, trả `202 QUEUED`, gọi webhook khi xong |
+| POST | `/api/v1/detect` | Nhận ảnh multipart (field `file`); chỉ cho endpoint đồng bộ cũ |
 | GET | `/health` | Trạng thái nạp model, `model_version`, `gpu_available` |
+| GET | `/ping` | Health check cho RunPod load balancer |
 
 ### Output Schema
 
@@ -904,8 +908,8 @@ Quản lý lưu trữ media (ảnh scan, avatar, tài nguyên vật phẩm) qua 
 
 | Môi trường | Công nghệ                                 |
 | ---------- | ------------------------------------------ |
-| Dev/Local  | MinIO hoặc S3-compatible storage            |
-| Production | Cloudflare R2 qua S3-compatible API        |
+| Dev/Local  | Kho tương thích S3 qua Docker Compose       |
+| Production | MinIO trên máy chủ Oracle Cloud            |
 
 ### Chức năng chính
 
@@ -941,7 +945,7 @@ Storage
 - FR: FR-11
 - BF: BF-04 (avatar), BF-06 (scan image)
 
-### Milestone: M1 (avatar), M2 (scan), M4 (production R2)
+### Milestone: M1 (avatar), M2 (scan), M4 (MinIO production)
 
 ---
 
@@ -960,7 +964,7 @@ API backend phục vụ CMS/Dashboard quản trị. Cung cấp các endpoint qu�
 - Quản lý Topic Template hệ thống
 - Quản lý gamification config
 - Xem Feedback/báo lỗi từ Learner
-- Dashboard thống kê: users active, AI usage, R2/S3 storage
+- Dashboard thống kê: users active, AI usage, storage
 
 ### API Endpoints
 
@@ -973,7 +977,7 @@ API backend phục vụ CMS/Dashboard quản trị. Cung cấp các endpoint qu�
 | POST   | `/admin/users/{id}/reset-password`    | Reset mật khẩu                         | Admin |
 | GET    | `/admin/dashboard/summary`            | Thống kê tổng quan                     | Admin |
 | GET    | `/admin/dashboard/ai-usage`           | Mức sử dụng AI service                 | Admin |
-| GET    | `/admin/dashboard/storage`            | Dung lượng R2/S3                       | Admin |
+| GET    | `/admin/dashboard/storage`            | Dung lượng object storage              | Admin |
 | GET    | `/admin/feedback`                     | Danh sách báo lỗi từ người dùng       | Admin |
 
 ### Ghi chú
@@ -1110,9 +1114,9 @@ graph TD
 | ---------------------- | --------------------- | ------------------------------------------------------------------------------------------ |
 | Mobile App → Identity  | SS-01 → SS-03         | Mọi API call đều qua JWT authentication                                                   |
 | Admin CMS → Identity   | SS-02 → SS-03         | CMS dùng JWT với ROLE_ADMIN                                                                |
-| Recognition → AI       | SS-06 → SS-07         | Recognition worker gọi FastAPI AI service qua HTTP nội bộ (timeout 60s); mobile theo dõi job bằng requestId |
+| Recognition → AI       | SS-06 → SS-07         | Recognition worker gửi presigned URL cho FastAPI AI service (đồng bộ `detect-url`, hoặc `detect-async` + webhook; timeout 120s); mobile theo dõi job bằng requestId |
 | Recognition → Dictionary | SS-06 → SS-04       | Ánh xạ label AI → Word qua ObjectWordMappingService                                        |
-| Recognition → Vocabulary | SS-06 → SS-08       | Learner lưu kết quả scan → tạo TopicItem + FsrsRecord                                     |
+| Recognition → Vocabulary | SS-06 → SS-08       | Learner lưu kết quả scan → tạo TopicItem (`source_scan_id` = lượt scan)                    |
 | Recognition → Storage  | SS-06 → SS-16         | Upload/access ảnh scan qua Object Storage                                                  |
 | Dictionary → Vocabulary | SS-04 → SS-08       | Từ dictionary tra cứu → lưu thành TopicItem                                                |
 | Topic → Vocabulary     | SS-05 → SS-08         | Từ topic hệ thống → sao chép/lưu thành TopicItem cá nhân (source=TOPIC)                    |
@@ -1128,7 +1132,7 @@ graph TD
 | Gamification → Notification | SS-13 → SS-15   | Không có trong MVP: không notification khi hoàn thành Daily Mission hay đạt badge |
 | SRS → Notification     | SS-11 → SS-15         | Due review → push notification nhắc nhở                                                   |
 | Identity → Storage     | SS-03 → SS-16         | Avatar upload/access                                                                       |
-| Flashcard → Storage    | SS-09 → SS-16         | Ảnh crop flashcard từ AI                                                                    |
+| Flashcard → Storage    | SS-09 → SS-16         | Ảnh minh họa của thẻ (URL lưu trong giá trị EAV)                                            |
 | Admin → All domains    | SS-17 → SS-03..14     | CRUD user, dictionary, topic, template, gamification, shop                                 |
 | API Docs → All backend | SS-18 → All           | OpenAPI spec cho tất cả endpoint                                                           |
 
@@ -1170,7 +1174,7 @@ graph TD
 
 ```text
 vn.ptit.snapvocab
-├── config/                         (SecurityConfig, ApplicationProperties, CloudflareR2Properties, CorsConfig...)
+├── config/                         (SecurityConfig, ApplicationProperties, MinioProperties, CorsConfig...)
 ├── controller/                     (AuthenticationController, CollectionController, TopicController, WordController, ScanController, StorageController...)
 ├── domain/                         (Entity definitions & mappings)
 │   ├── Authority, User, RefreshToken
@@ -1197,9 +1201,9 @@ vn.ptit.snapvocab
 - [x] Mỗi SS có: mô tả, entities, chức năng chính, API endpoints, trace, milestone.
 - [x] Actor đúng canonical: Guest, Learner, Admin.
 - [x] Canonical model: Collection → Topic → TopicItem + Template + FsrsRecord. Không `SavedWord`/`UserWord`/`Deck`/`Note`/`Card`.
-- [x] AI pipeline: Florence-2 zero-shot (CLIP tùy chọn). Không YOLO, không SAM.
+- [x] AI pipeline: Florence-2-large zero-shot, OD + Tiled OD + Self-grounding. Không SAM, không CLIP; YOLOv8s chỉ là đường cơ sở khi đánh giá ([ai_recognition.md](../decisions/ai_recognition.md)).
 - [x] SRS: FSRS trên FsrsRecord gắn cặp (user_id, topic_item_id).
-- [x] SS-07 (AI Service) tách deploy, giao tiếp HTTP nội bộ.
+- [x] SS-07 (AI Service) tách deploy trên RunPod Serverless, giao tiếp HTTP có service token.
 - [x] Dependency graph + coupling notes.
 - [x] Package structure mapping.
 - [x] Milestone mapping M1–M4.

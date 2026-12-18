@@ -68,7 +68,7 @@ Mục tiêu chính:
 | Chủ đề          | Quyết định                                      | Ghi chú                                                                                           |
 | --------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Source of truth | [specs.md](./specs.md)                          | Mọi BF/SS/MH/SA/DB/API phải truy vết về file này                                                  |
-| AI pipeline     | Florence-2 zero-shot (CLIP tùy chọn, không SAM) | **Không** dùng YOLO làm model chính trong docs                                                    |
+| AI pipeline     | Florence-2-large zero-shot: OD + Tiled OD + Self-grounding | Không SAM, không CLIP; YOLOv8s chỉ là đường cơ sở khi đánh giá. Xem [ai_recognition.md](../decisions/ai_recognition.md) |
 | Actor           | Guest, Learner, Admin                           | Admin = CMS                                                                                       |
 | Learning domain | `Collection` (SYSTEM/USER) → `Topic` → `TopicItem` | Từ vựng cá nhân = `TopicItem` trong Collection/Topic kiểu `USER`; **không** entity song song `SavedWord/UserWord` |
 | SRS             | FSRS trên `FsrsRecord` (`fsrs_records`)         | Trạng thái state, due, stability, difficulty gắn với cặp `(user_id, topic_item_id)`               |
@@ -107,9 +107,9 @@ Mục tiêu: chứng minh luồng scan-to-vocabulary hoạt động end-to-end.
 | Nhóm               | Bao gồm                                                                                                                                         |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | Image Input        | Chụp ảnh bằng camera hoặc chọn ảnh từ thư viện                                                                                                  |
-| Upload/Storage     | Gửi ảnh tới backend hoặc upload qua presigned URL nếu cần lưu trữ                                                                               |
-| AI Detection       | Recognition worker gọi FastAPI AI service qua hàng đợi, chạy pipeline Florence-2 (mặc định OD + self-grounding; CLIP tùy chọn)                |
-| Recognition Result | Nhận danh sách vật thể: nhãn từ vựng mở đã qua chuỗi lọc từ điển, điểm tin cậy, bounding box và (tùy chọn) ảnh cắt nền trong suốt cho flashcard |
+| Upload/Storage     | Mobile upload ảnh thẳng lên MinIO bằng presigned URL do backend cấp                                                                             |
+| AI Detection       | Recognition worker gửi đường dẫn ảnh cho FastAPI AI service qua hàng đợi; AI chạy Florence-2-large ba nhánh (OD, Tiled OD, Self-grounding)       |
+| Recognition Result | Nhận danh sách vật thể: nhãn từ vựng mở đã qua chuỗi lọc từ điển, mức tin cậy theo nguồn (`reliability`) và bounding box; app tự vẽ box lên ảnh gốc |
 | Word Mapping       | Ánh xạ label sang từ vựng trong database                                                                                                        |
 | Result UI          | Hiển thị danh sách đối tượng/từ vựng kèm nghĩa, phiên âm, phát âm                                                                               |
 
@@ -153,7 +153,7 @@ Mục tiêu: tăng động lực học tập và chuẩn bị vận hành produc
 | Reward             | XP, coin, badge được trao theo rule rõ ràng                                 |
 | Shop               | Cửa hàng vật phẩm dùng coin, áp dụng item trong app                         |
 | Leaderboard        | Xếp hạng cá nhân, có cache bằng Redis nếu cần                               |
-| Production Storage | Cloudflare R2/S3-compatible private bucket, lifecycle cleanup               |
+| Production Storage | MinIO private bucket trên máy chủ Oracle Cloud                              |
 | Hardening          | Security config, validation upload, logging, monitoring, OpenAPI hoàn chỉnh |
 
 Done criteria:
@@ -162,7 +162,7 @@ Done criteria:
 2. Learner nhận huy hiệu khi đạt điều kiện cụ thể (catalog và rule: [badges.md](../decisions/badges.md)).
 3. Learner mua và sử dụng được vật phẩm bằng coin (nếu Shop được triển khai).
 4. Leaderboard cập nhật đúng và có chiến lược cache phù hợp.
-5. Media production được lưu qua Cloudflare R2 hoặc S3-compatible storage an toàn.
+5. Media production được lưu trên MinIO (S3-compatible), bucket private.
 6. API có tài liệu Swagger/OpenAPI đủ cho mobile và AI service tích hợp.
 
 ---
@@ -195,8 +195,8 @@ Business rules:
 | Authentication    | Spring Security + JWT + Refresh Token                      | Bảo vệ API, phân quyền actor, quản lý phiên đăng nhập                                                                               |
 | Database          | MySQL/MariaDB + JPA/Hibernate                              | Lưu user, từ vựng, nghĩa, phiên âm, tiến độ, reward và cấu hình nghiệp vụ                                                           |
 | Cache             | Redis/Redisson                                             | Cache dữ liệu truy cập thường xuyên, leaderboard, điểm kinh nghiệm (không dùng cho session)                               |
-| Object Storage    | Cloudflare R2 hoặc S3-compatible storage/MinIO             | Lưu ảnh scan, avatar và tài nguyên vật phẩm                                                                                         |
-| AI Service        | Python FastAPI + Florence-2 (zero-shot; base/large) + CLIP tùy chọn | Nhận ảnh, chạy pipeline nhận diện từ vựng mở, trả nhãn (đã lọc từ điển), `headword`, `reliability` và bounding box |
+| Object Storage    | MinIO (S3-compatible)                                      | Lưu ảnh scan, avatar và tài nguyên vật phẩm                                                                                         |
+| AI Service        | Python FastAPI + Florence-2-large (zero-shot) trên RunPod Serverless GPU | Nhận đường dẫn ảnh, chạy pipeline nhận diện từ vựng mở, trả nhãn (đã lọc từ điển), `headword`, `reliability` và bounding box |
 | Dictionary Source | SQLite/minhqnd dictionary import                           | Cung cấp dữ liệu từ vựng Anh-Việt, định nghĩa, phiên âm, bản dịch                                                                   |
 | API Docs          | Swagger/OpenAPI                                            | Tài liệu hóa backend API cho mobile và AI service tích hợp                                                                          |
 | UI Design         | Figma                                                      | Thiết kế giao diện, prototype và thống nhất trải nghiệm mobile                                                                      |
@@ -205,9 +205,9 @@ Business rules:
 
 1. Learner mở tab camera hoặc chức năng upload ảnh trên mobile app.
 2. Learner chụp ảnh mới hoặc chọn ảnh từ thư viện.
-3. Mobile gửi ảnh tới backend; backend có thể nhận trực tiếp file hoặc cấp presigned upload URL để client upload lên object storage.
-4. Backend lưu metadata ảnh nếu cần và gọi FastAPI AI service.
-5. AI service xoay ảnh theo EXIF, chạy Florence-2 (`<OD>` + self-grounding; tiled OD, dense caption, từ vựng nền + CLIP bật được qua cấu hình), loại box quá nhỏ/quá lớn, lọc nhãn theo từ điển (WordNet), và trả về danh sách đối tượng gồm `label`, `headword`, `source`, `reliability`, `box` (mỗi nhãn tối đa một box). App tự vẽ box lên ảnh gốc; không còn ảnh cắt nền (SAM đã gỡ).
+3. Mobile xin backend presigned upload URL rồi upload ảnh thẳng lên MinIO.
+4. Mobile gửi `objectKey`; backend kiểm tra ảnh và quota, tạo `ScanRequest`, đưa vào hàng đợi; worker gửi presigned GET URL cho FastAPI AI service.
+5. AI service tải ảnh, xoay theo EXIF, chạy Florence-2-large (`<OD>` toàn ảnh, `<OD>` trên 4 ô, self-grounding), làm sạch nhãn bằng WordNet/NLTK, loại box quá nhỏ/quá lớn, lọc nhãn theo từ điển, khử box trùng và trả về danh sách đối tượng gồm `label`, `headword`, `source`, `reliability`, `box` (mỗi nhãn tối đa một box). App tự vẽ box lên ảnh gốc.
 6. Backend lọc kết quả theo `reliability` tối thiểu (cấu hình), lưu kết quả vào `scan_requests`; khi mobile poll, ánh xạ label (rồi `headword`) sang từ vựng trong database.
 7. Backend trả cho mobile danh sách từ vựng gồm từ tiếng Anh, nghĩa tiếng Việt, phiên âm, phát âm và metadata nhận diện.
 8. Learner chọn từ muốn lưu vào danh sách học cá nhân.
@@ -220,8 +220,8 @@ Business rules:
 | Mobile app             | Đã có cấu trúc Expo/React Native, auth, home, learn, camera/profile tabs và API client                                                                                     | Hoàn thiện màn hình nghiệp vụ, kết nối scan-to-learn, learning engine và gamification            |
 | Backend API            | Đã có auth, user, storage, word controller/service/domain                                                                                                                  | Mở rộng recognition, saved vocabulary, flashcard, quiz, SRS, progress, gamification              |
 | Word / Learning domain | Đã có Word/Definition/Translation/Pronunciation và Collection/Topic/TopicItem/Template/FsrsRecord | Bổ sung Quiz (NOT IMPLEMENTED), progress aggregate, object→TopicItem mapping từ scan              |
-| AI service             | Pipeline Florence-2 ĐÃ được chứng minh trên Colab (notebook F2-v13): COCO128 box-F1 0,646 / word-F1 0,825; Internet-50 word-precision 0,885; ~40 thẻ đúng trên ảnh thực tế | Đóng gói pipeline thành FastAPI service độc lập; cấu hình mặc định rút gọn (OD + self-grounding, bỏ SAM) để chạy được trên CPU, bật thêm bước khi có GPU |
-| Storage                | Đã có hướng S3-compatible/MinIO và flow upload                                                                                                                             | Chuẩn hóa R2 production, presigned upload, metadata object và cleanup                            |
+| AI service             | Đã triển khai FastAPI service trên RunPod Serverless; benchmark 300 ảnh Final: Word F1 37,37% trên 120 ảnh tự chụp (YOLOv8s 28,68%), 5,565 s/ảnh trên T4 | Cải thiện Precision (37,61%) và thời gian khởi động worker; mở rộng bộ ảnh đánh giá |
+| Storage                | MinIO trên máy chủ Oracle, presigned upload/download cho avatar và ảnh scan                                                                                                | Bổ sung job dọn ảnh scan cũ                                                                      |
 
 ---
 
@@ -481,7 +481,7 @@ Business rules:
 | FR-13.03 | Import dữ liệu         | Admin có công cụ import từ vựng hàng loạt qua CSV/Excel hoặc API                             | Should  |
 | FR-13.04 | Quản lý Gamification   | Admin cấu hình điểm XP, thiết lập Missions, Badges và vật phẩm Shop (Badges: release đầu chỉ seed/migration, release tiếp theo có Admin xem, sửa hiển thị, Bật/Tắt — [badges.md](../decisions/badges.md) PD-BDG-10, PD-BDG-13a) | Should  |
 | FR-13.05 | Quản lý lỗi / Feedback | Admin xem danh sách các từ vựng bị người dùng báo lỗi để điều chỉnh                          | Could   |
-| FR-13.06 | Thống kê hệ thống      | Dashboard hiển thị biểu đồ người dùng, mức sử dụng AI, độ dài hàng đợi AI, quota scan và dung lượng R2/S3 | Should  |
+| FR-13.06 | Thống kê hệ thống      | Dashboard hiển thị biểu đồ người dùng, mức sử dụng AI, độ dài hàng đợi AI, quota scan và dung lượng storage3 | Should  |
 | FR-13.07 | Quản lý Card Template  | Admin có thể quản lý, tạo mới và cấu hình các mẫu System Template (Classic, Listening, v.v.) | Must    |
 
 Business rules:
@@ -619,11 +619,11 @@ Sử dụng mô hình EAV (Entity-Attribute-Value) để lưu trữ các bộ t�
 | Thuộc tính     | Yêu cầu                                                                                                                                                                                  |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Giao thức      | Worker recognition gọi FastAPI AI service qua HTTP nội bộ; mobile/backend public giao tiếp qua `requestId` và trạng thái job                                                             |
-| Input          | Ảnh hoặc object key/URL tạm thời truy cập ảnh                                                                                                                                            |
-| Output         | Danh sách object: label (bảo đảm thuộc từ điển), confidence, bounding box, crop cắt nền (tùy chọn)                                                                                       |
-| Model          | Florence-2 zero-shot (base trên CPU, large trên GPU); mặc định OD + self-grounding, 1 box/nhãn; tiled OD, từ vựng nền + CLIP (ViT-B/32) bật qua cấu hình. SAM đã gỡ |
+| Input          | Presigned GET URL của ảnh trong MinIO (`/api/v1/detect-url` hoặc `/api/v1/detect-async`)                                                                                                 |
+| Output         | Danh sách object: label (bảo đảm thuộc từ điển), headword, source, reliability, bounding box                                                                                             |
+| Model          | Florence-2-large zero-shot; OD + Tiled OD + Self-grounding, 1 box/nhãn; không SAM, không CLIP |
 | Confidence     | Florence-2 không trả xác suất từng box; `score` chỉ là hằng số theo nguồn để xếp hạng; độ tin cậy hiển thị cho người dùng là `reliability` (HIGH/MEDIUM/LOW) suy ra từ nguồn |
-| Phần cứng      | CPU chạy được với Florence-2-base (~35–45 giây/ảnh); GPU (≥ 4GB VRAM) cho Florence-2-large và các bước mở rộng — xem NFR Recognition Performance |
+| Phần cứng      | RunPod Serverless GPU 16–24 GB; Florence-2-base chạy được trên CPU chỉ để thử — xem NFR Recognition Performance |
 | Error handling | Timeout, model error, invalid image, no-object, quota exceeded và queue full phải được trả về có cấu trúc                                                                                |
 | Logging        | Ghi nhận requestId, trạng thái, queue wait, thời gian xử lý, số object nhận diện, lỗi nếu có                                                                                             |
 
@@ -642,11 +642,11 @@ Sử dụng mô hình EAV (Entity-Attribute-Value) để lưu trữ các bộ t�
 | Thuộc tính | Yêu cầu                                                                        |
 | ---------- | ------------------------------------------------------------------------------ |
 | Dev/local  | Có thể dùng MinIO hoặc S3-compatible storage                                   |
-| Production | Cloudflare R2 qua S3-compatible API                                            |
+| Production | MinIO (container trên máy chủ Oracle Cloud), S3 API                           |
 | Upload     | Ưu tiên presigned URL để mobile upload trực tiếp khi phù hợp                   |
 | Access     | Bucket private; backend cấp URL tạm thời hoặc proxy khi cần                    |
 | Metadata   | Database lưu object key, owner, loại media, kích thước, MIME, thời điểm upload |
-| Cleanup    | Có job hoặc quy trình xóa object không còn được tham chiếu                     |
+| Cleanup    | Chưa có job dọn ảnh scan cũ (hướng phát triển)                                 |
 
 ---
 
@@ -659,8 +659,8 @@ Sử dụng mô hình EAV (Entity-Attribute-Value) để lưu trữ các bộ t�
 | 3   | OTP Safety              | OTP TTL ≤ 10 phút; tối đa 5 lần thử; resend cooldown ≥ 60s; không tái sử dụng sau success                        |
 | 4   | Idempotency             | Reward/XP/coin/claim mission, quiz check, quiz complete, mua Shop item và kích hoạt XP Booster dùng idempotency key — retry không chấm/cộng/trừ trùng |
 | 5   | File Safety             | Validate MIME allowlist ảnh; avatar ≤ 5MB, scan ≤ 10MB (trừ khi cấu hình khác); object key do backend sinh       |
-| 6   | Privacy                 | Bucket private; presigned URL TTL ngắn (≤ 15 phút); ảnh scan/avatar không public mặc định                        |
-| 7   | Recognition Performance | Recognition xử lý qua hàng đợi; mặc định 1 worker/GPU; timeout worker→AI 60s cấu hình được; GPU T4 ~15–30s/ảnh full mode |
+| 6   | Privacy                 | Bucket private; presigned PUT 5 phút, GET 30 phút; ảnh scan không public                                       |
+| 7   | Recognition Performance | Recognition xử lý qua hàng đợi; mặc định 1 worker/GPU; timeout worker→AI 120 s cấu hình được; T4 trung bình 5,565 s/ảnh, RunPod ~4–8 s khi worker đang bật |
 | 8   | Recognition Quota       | Quota scan/ngày mặc định 20/Learner, cấu hình được; hết lượt trả `QUOTA_EXCEEDED`; job bị từ chối do queue full không trừ lượt |
 | 9   | Dictionary Performance  | Lookup word phổ biến p95 < 500ms (server, exclude mobile network); cache Redis top words khi cần                 |
 | 10  | Leaderboard Performance | Không full-scan aggregate mỗi request; Redis sorted set hoặc snapshot cache TTL rõ                               |
@@ -745,7 +745,7 @@ Sử dụng mô hình EAV (Entity-Attribute-Value) để lưu trữ các bộ t�
 - Tiêu đề và nội dung mô tả SnapVocab.
 - Actor chính đúng theo đề tài: Guest, Learner, Admin.
 - Luồng scan-to-learn được mô tả rõ từ mobile → backend → AI service → dictionary → saved vocabulary.
-- Stack khớp với dự án: React Native/Expo, Spring Boot, Spring Security/JWT, MySQL/MariaDB, Redis, Cloudflare R2/S3-compatible storage, FastAPI, Florence-2 (+ CLIP tùy chọn; pipeline open-vocabulary), Swagger/OpenAPI, Figma.
+- Stack khớp với dự án: React Native/Expo, Spring Boot, Spring Security/JWT, MySQL/MariaDB, Redis, MinIO (S3-compatible), FastAPI, Florence-2-large (pipeline open-vocabulary, RunPod Serverless), Swagger/OpenAPI, Figma.
 - Tài liệu phân biệt phần đã có bằng chứng trong mã nguồn và phần dự kiến triển khai.
 - Functional requirements bao phủ auth, profile, recognition, dictionary, topic/collection learning, personal vocabulary (TopicItem), flashcard/topic template, quiz, SRS, progress, leaderboard, gamification, storage, notification và Admin.
 - Non-functional requirements bao phủ security, performance, reliability, scalability, usability, maintainability và observability.
@@ -756,7 +756,7 @@ Sử dụng mô hình EAV (Entity-Attribute-Value) để lưu trữ các bộ t�
 
 ## 12. Phụ lục A — Thuật ngữ AI cần biết
 
-Các định nghĩa dưới đây giải thích thuật ngữ theo đúng cách chúng được dùng trong pipeline của dự án (notebook F2-v13), để người đọc tài liệu không cần nền tảng thị giác máy tính vẫn theo dõi được.
+Các định nghĩa dưới đây giải thích thuật ngữ theo đúng cách chúng được dùng trong thực nghiệm và pipeline của dự án (xem [ai_recognition.md](../decisions/ai_recognition.md)), để người đọc tài liệu không cần nền tảng thị giác máy tính vẫn theo dõi được.
 
 | Thuật ngữ                           | Định nghĩa trong ngữ cảnh dự án                                                                                                                                                                                                                                                                                                                                               |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -766,8 +766,8 @@ Các định nghĩa dưới đây giải thích thuật ngữ theo đúng cách 
 | **Bounding box**                    | Khung chữ nhật [x1, y1, x2, y2] bao quanh vật thể trong ảnh — đầu ra định vị của bộ phát hiện.                                                                                                                                                                                                                                                                                |
 | **Source / Reliability**            | Florence-2 không có xác suất thật cho từng box. AI trả `source` (bước sinh ra nhãn: `od`, `od_tile`, `self`, `dense`, `base`) và `reliability` (HIGH/MEDIUM/LOW suy ra từ `source`). `score` chỉ là hằng số theo nguồn để xếp hạng nội bộ.                       |
 | **Ngưỡng (threshold)**              | Mức cắt trên một điểm số: kết quả trên ngưỡng được giữ, dưới thì loại. Hệ dùng nhiều ngưỡng ở các tầng khác nhau: ngưỡng IoU 0,5 khi chấm điểm đánh giá; sàn CLIP 0,23 cho box từ vựng nền; box phải chiếm 0,4%–85% diện tích ảnh. Bài học của dự án: mỗi ngưỡng là một cán cân precision ↔ recall, phải chỉnh bằng đo đạc chứ không đoán.                         |
-| **SAM (Segment Anything Model)**    | Mô hình phân đoạn của Meta: nhận bounding box làm gợi ý, trả về mặt nạ (mask) tách vật khỏi nền. Trong notebook F2-v13, SAM đảm nhiệm xác thực hình học và cắt nền RGBA cho flashcard; **đã gỡ khỏi service** vì app tự vẽ box trên ảnh gốc.                                                                                                                         |
-| **CLIP**                            | Mô hình của OpenAI nhúng ảnh và văn bản vào cùng không gian vector, cho phép đo độ khớp giữa một ảnh cắt và câu "a photo of a {từ}". Trong hệ, CLIP là cửa xác thực: box từ vựng nền phải khớp với chính từ của nó (điểm ≥ sàn 0,23 VÀ không thua từ khớp nhất quá biên độ 0,02) mới được giữ.                                                                                |
+| **SAM (Segment Anything Model)**    | Mô hình phân đoạn của Meta: nhận bounding box làm gợi ý, trả về mặt nạ (mask) tách vật khỏi nền. Trong thực nghiệm (A0), SAM dùng để loại khung có mặt nạ quá nhỏ; bỏ SAM (A6) không làm giảm F1 mà giảm 50,79% thời gian, nên SAM **không** có trong mã sản phẩm.                                                                                                                         |
+| **CLIP**                            | Mô hình của OpenAI nhúng ảnh và văn bản vào cùng không gian vector, cho phép đo độ khớp giữa một ảnh cắt và câu "a photo of a {từ}". Trong mã, CLIP chỉ dùng xác thực box từ vựng nền (điểm ≥ sàn 0,23 và không thua từ khớp nhất quá biên độ 0,02); bước này tắt ở production và CLIP không được nạp.                                                                                |
 | **Biên độ CLIP (margin)**           | Tiêu chí xác thực tương đối: thay vì chỉ dùng ngưỡng tuyệt đối, từ của một box phải khớp gần bằng từ khớp nhất trong bộ từ vựng ứng viên. Ví dụ thực tế của dự án: crop cái bát mang nhãn "frisbee" thua "bowl" 0,07 → loại; crop cái nĩa mang nhãn "fork" thua "spoon" 0,01 → giữ. Điều kiện tiên quyết: bộ ứng viên phải chứa đáp án đúng (bài học từ lỗi turkey→sandwich). |
 | **IoU / IoA**                       | IoU (Intersection over Union): diện tích giao / diện tích hợp của hai box — thước đo độ trùng khớp, dùng để chấm điểm (khớp khi ≥ 0,5) và khử trùng lặp. IoA (Intersection over Area): diện tích giao / diện tích box phát hiện — dùng riêng cho group-box của Open Images.                                                                                                   |
 | **NMS / WBF**                       | Các kỹ thuật khử box trùng lặp: NMS (Non-Maximum Suppression) giữ box điểm cao nhất trong nhóm box chồng nhau; WBF (Weighted Boxes Fusion) hợp nhất các box chồng nhau thành một box trung bình có trọng số.                                                                                                                                                                  |
