@@ -787,10 +787,10 @@ Append-only, tồn tại suốt đời tài khoản. Mỗi từ (chuẩn hóa, c
 Quản lý lưu trữ tệp tin và tiến trình nhận diện hình ảnh.
 
 ### Lưu trữ tệp tin (Object Storage)
-- Tệp tin avatar, ảnh quét gốc và tài nguyên tĩnh được lưu trữ trực tiếp trên Object Storage (MinIO cho dev/staging, Cloudflare R2 cho production).
-- Database lưu **object key** cho ảnh đại diện (`users.avatar_url`); backend ký URL tạm (TTL ≤ 15 phút) mỗi lần trả hồ sơ, vì presigned URL lưu sẵn sẽ hết hạn. URL ảnh và âm thanh trong bảng giá trị EAV `topic_item_attribute_values` vẫn lưu trực tiếp.
+- Tệp tin avatar, ảnh quét gốc và tài nguyên tĩnh được lưu trữ trực tiếp trên Object Storage: MinIO (container trên máy chủ Oracle Cloud) ở production, kho tương thích S3 qua Docker Compose ở dev.
+- Database lưu **object key** cho ảnh đại diện (`users.avatar_url`, dưới prefix `public/avatars/`); backend dựng URL công khai ổn định từ key khi trả hồ sơ, nên đổi địa chỉ public/CDN chỉ cần đổi cấu hình. URL ảnh và âm thanh trong bảng giá trị EAV `topic_item_attribute_values` vẫn lưu trực tiếp.
 - Avatar giới hạn 5MB và phải là ảnh; backend kiểm tra ở bước `upload-complete` (BF-04).
-- Ảnh scan nằm dưới key `scans/{userId}/{uuid}.{ext}`; key được lưu ở `scan_requests.object_key`. Chưa có job dọn ảnh scan cũ.
+- Ảnh scan nằm dưới key `scans/{userId}/{uuid}.{ext}` trong bucket private; key được lưu ở `scan_requests.object_key`. App tải lên bằng presigned PUT (5 phút); AI và app đọc bằng presigned GET (30 phút). Chưa có job dọn ảnh scan cũ.
 
 ### Bảng `scan_requests`
 Kế thừa `BaseTimeEntity`. Mỗi dòng là một lượt nhận diện ảnh (BF-06), đồng thời là **nguồn đếm quota scan/ngày**: mọi dòng có `status` khác `FAILED` tính 1 lượt, nên lượt lỗi tự động không bị trừ.
@@ -801,10 +801,10 @@ Kế thừa `BaseTimeEntity`. Mỗi dòng là một lượt nhận diện ảnh 
 | `user_id` | BIGINT | FK -> `users(id)`, NOT NULL | Người scan |
 | `object_key` | VARCHAR(512) | NULL | Key ảnh trong storage; NULL với endpoint đồng bộ cũ (ảnh không lưu) |
 | `status` | VARCHAR(20) | NOT NULL | `PENDING`, `PROCESSING`, `DONE`, `FAILED` |
-| `error_code` | VARCHAR(40) | NULL | Khi `FAILED`: `INVALID_IMAGE`, `AI_QUEUE_FULL`, `AI_UNAVAILABLE`, `AI_TIMEOUT`, `AI_ERROR`, `INTERRUPTED` |
+| `error_code` | VARCHAR(40) | NULL | Khi `FAILED`: `INVALID_IMAGE`, `QUOTA_EXCEEDED` (dòng ghi nhận lượt bị từ chối cho thống kê Admin, không có ảnh), `AI_QUEUE_FULL`, `AI_UNAVAILABLE`, `AI_TIMEOUT`, `AI_ERROR`, `INTERRUPTED` |
 | `error_message` | VARCHAR(1000) | NULL | Chi tiết lỗi, chỉ dùng cho log/debug |
 | `result_json` | LONGTEXT | NULL | Khi `DONE`: JSON `{imageWidth, imageHeight, detections[]}` — chỉ box từ AI, **không** kèm dữ liệu từ điển (tra lúc đọc) |
-| `model_version` | VARCHAR(100) | NULL | Vd `Florence-2-base/od+self` |
+| `model_version` | VARCHAR(100) | NULL | Vd `Florence-2-large/od+tiled+self` |
 | `detection_count` | INT | NULL | Số box sau khi lọc |
 | `processing_time_ms` | BIGINT | NULL | Thời gian AI chạy model, không tính thời gian xếp hàng |
 | `started_at` | DATETIME(6) | NULL | Lúc chuyển sang `PROCESSING` |
@@ -816,8 +816,27 @@ Kế thừa `BaseTimeEntity`. Mỗi dòng là một lượt nhận diện ảnh 
 Index:
 - `idx_scan_requests_user_created (user_id, created_at)` — đếm quota trong ngày.
 - `idx_scan_requests_status (status)` — bộ quét tìm job `PENDING`/`PROCESSING` bị kẹt.
+- `idx_scan_requests_created (created_at)` — thống kê theo thời gian cho Admin.
 
-Script tạo bảng thủ công: `migration_scan_requests.sql` ở repo backend (môi trường `ddl-auto: update` tự tạo từ entity `ScanRequest`).
+Script tạo bảng thủ công: `migration/migration_scan_requests.sql` ở repo backend (môi trường `ddl-auto: update` tự tạo từ entity `ScanRequest`).
+
+### Bảng `scan_detections`
+Mỗi dòng là một nhãn đã lọc của một lượt scan `DONE`, ghi trong cùng transaction chuyển sang `DONE`, để Admin thống kê nhãn mà không phải đọc `result_json`.
+
+| Field | Type | Quan hệ / Ràng buộc | Mô tả |
+| :--- | :--- | :--- | :--- |
+| `id` | BIGINT | Khóa chính (PK), AUTO_INCREMENT | |
+| `scan_request_id` | VARCHAR(36) | NOT NULL | Lượt scan nguồn |
+| `user_id` | BIGINT | NOT NULL | Người scan |
+| `created_at` | DATETIME(6) | NOT NULL | Sao chép `created_at` của lượt scan |
+| `label` | VARCHAR(120) | NOT NULL | Nhãn chữ thường, như backend dùng để tra từ điển |
+| `headword` | VARCHAR(120) | NULL | Từ chính |
+| `reliability` | VARCHAR(10) | NOT NULL | `HIGH` / `MEDIUM` / `LOW` |
+| `has_word` | BOOLEAN | NOT NULL | Nhãn hoặc headword có trong từ điển lúc scan xong |
+
+Index: `idx_scan_detections_created (created_at)`, `idx_scan_detections_label (label, created_at)`, `idx_scan_detections_scan (scan_request_id)`.
+
+Liên kết với dữ liệu học: `topic_items.source_scan_id` (VARCHAR(36), có index `idx_topic_items_source_scan`) lưu lượt scan mà Learner đã lưu từ đó (`POST /api/topics/{id}/items?scanRequestId=…`), dùng cho nhiệm vụ `SCAN_WORD_SAVED` và thống kê Admin.
 
 ---
 

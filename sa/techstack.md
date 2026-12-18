@@ -3,7 +3,7 @@
 > Tài liệu tổng hợp công nghệ sử dụng trong SnapVocab, được xây dựng dựa trên [specs.md](../spec/specs.md), [sa.md](./sa.md), [server.md](./server.md), [phan_ra_phan_he_he_thong.md](../spec/phan_ra_phan_he_he_thong.md), [phan_ra_tinh_nang.md](../spec/phan_ra_tinh_nang.md) và [phan_ra_man_hinh.md](../spec/phan_ra_man_hinh.md).
 
 >
-> **Canonical sync (2026-08-23):** Source = [`../spec/specs.md`](../spec/specs.md). AI = Florence-2 zero-shot (+ CLIP tùy chọn; SAM đã gỡ) · Learning = Collection/Topic/TopicItem + Template + FsrsRecord · SRS = FSRS · Actors = Guest/Learner/Admin · FR: Game=09, Noti=10, Storage=11, OpenAPI=12, Admin=13 · 4 milestones.
+> **Canonical sync (2026-12-18):** Source = [`../spec/specs.md`](../spec/specs.md). AI = Florence-2-large zero-shot, ba nhánh OD + Tiled OD + Self-grounding; không SAM, không CLIP (xem [ai_recognition.md](../decisions/ai_recognition.md)) · Learning = Collection/Topic/TopicItem + Template + FsrsRecord · SRS = FSRS · Actors = Guest/Learner/Admin · FR: Game=09, Noti=10, Storage=11, OpenAPI=12, Admin=13 · 4 milestones.
 
 ---
 
@@ -22,17 +22,17 @@ SnapVocab sử dụng kiến trúc mobile-first cho Learner, web admin riêng ch
 │  │ Expo Router     │     │ Springdoc OpenAPI                         │     │
 │  └─────────────────┘     └──┬──────┬──────┬──────┬──────────────────┘     │
 │  ┌─────────────────┐        │      │      │      │                        │
-│  │ Next.js Admin   │────────┘      │      │      │                        │
+│  │ React+Vite Admin│────────┘      │      │      │                        │
 │  │ React + TS      │  API          │      │      │                        │
-│  │ shadcn/ui       │              │      │      │                        │
+│  │ Tailwind CSS    │              │      │      │                        │
 │  └─────────────────┘              │      │      │                        │
 │          ┌───────────────────┘      │      │      └──────────────┐        │
 │          ▼                          ▼      ▼                     ▼        │
 │  ┌──────────────┐  ┌──────────────┐ ┌──────────────┐ ┌─────────────────┐ │
-│  │ MySQL/MariaDB│  │ Redis        │ │ Cloudflare R2│ │ Python FastAPI  │ │
-│  │ JPA/Hibernate│  │ Redisson     │ │ MinIO (dev)  │ │ Florence-2      │ │
-│  │              │  │              │ │ S3-compatible│ │ CLIP tùy chọn   │ │
-│  │ Source of    │  │ Cache,       │ │ Private      │ │ GPU T4+         │ │
+│  │ MySQL/MariaDB│  │ Redis        │ │ MinIO (prod) │ │ Python FastAPI  │ │
+│  │ JPA/Hibernate│  │ Redisson     │ │ S3 API       │ │ Florence-2      │ │
+│  │              │  │              │ │ S3-compatible│ │ 3 nhánh, 4 lượt │ │
+│  │ Source of    │  │ Cache,       │ │ Private      │ │ RunPod GPU      │ │
 │  │  Truth       │  │ Leaderboard  │ │  Bucket      │ │ Zero-shot       │ │
 │  └──────────────┘  └──────────────┘ └──────────────┘ └─────────────────┘ │
 └─────────────────────────────────────────────────────────────────────────────┘
@@ -41,13 +41,13 @@ SnapVocab sử dụng kiến trúc mobile-first cho Learner, web admin riêng ch
 | Lớp | Công nghệ chính | Vai trò |
 | --- | --- | --- |
 | Mobile App | React Native, Expo, TypeScript, Expo Router | Ứng dụng iOS/Android: camera, learning, gamification, profile |
-| Web Admin CMS | Next.js, React, TypeScript, Tailwind CSS, shadcn/ui | Web quản trị cho Admin: dashboard, user management, dictionary/topic/content, gamification, moderation |
+| Web Admin CMS | React 19, Vite, TypeScript, Tailwind CSS, TanStack Query | Web quản trị cho Admin: dashboard, user management, dictionary/topic/content, gamification, moderation |
 | Backend API | Java 17, Spring Boot, Spring Security, JPA/Hibernate | REST API nghiệp vụ: auth, dictionary, recognition, learning, gamification, admin CMS |
 | Security | Spring Security, JWT (access + refresh), OTP/email, SecureStore/biometric, WebAuthn optional | Xác thực, phân quyền, bảo vệ API, mở khóa cục bộ an toàn |
 | Database | MySQL/MariaDB, JPA/Hibernate | Source of truth cho toàn bộ dữ liệu nghiệp vụ |
 | Cache | Redis, Redisson | Cache dictionary, leaderboard sorted set, rate limiting |
-| AI Service | Python, FastAPI, Florence-2 (+ CLIP tùy chọn) | Pipeline nhận diện vật thể zero-shot từ ảnh |
-| Object Storage | Cloudflare R2 (prod), MinIO (dev), S3-compatible API | Avatar, ảnh scan, tài nguyên vật phẩm |
+| AI Service | Python, FastAPI, Florence-2-large, RunPod Serverless | Pipeline nhận diện vật thể zero-shot từ ảnh |
+| Object Storage | MinIO (prod), kho tương thích S3 (dev) | Avatar, ảnh scan, tài nguyên vật phẩm |
 | Dictionary Data | SQLite (minhqnd/dictionary) → import vào MySQL | Nguồn dữ liệu từ vựng Anh-Việt (357K+ từ, 443K+ định nghĩa) |
 | API Docs | Swagger/OpenAPI (Springdoc) | Tài liệu hóa và kiểm thử backend API |
 | Design | Figma, Design System | Thiết kế UI/UX, chuẩn hóa component |
@@ -178,18 +178,14 @@ Web Admin CMS là frontend riêng dành cho `ROLE_ADMIN`, chạy trên browser v
 
 | Công nghệ / thư viện | Vai trò | Ghi chú |
 | --- | --- | --- |
-| **Next.js** | Framework web React | App Router, routing theo module admin, có thể deploy dạng Node hoặc static tuỳ mức dùng server features |
-| **React** | UI library | Component-based, dễ chia màn hình dashboard/table/form |
-| **TypeScript** | Type safety | Đồng bộ type với OpenAPI/backend DTO, giảm lỗi khi gọi API admin |
-| **Tailwind CSS** | Styling utility-first | Tạo UI nhất quán nhanh, phù hợp dashboard/CMS |
-| **shadcn/ui** | Bộ component mã nguồn mở | Table, dialog, form, select, tabs, toast; dựa trên Radix UI + Tailwind, dễ chỉnh theo design system |
-| **Radix UI** | Accessible primitives | Dialog, dropdown, popover, select có accessibility tốt |
+| **Vite** | Dev server + build | SPA tĩnh, build bằng `tsc -b && vite build`, đóng gói Docker và triển khai qua Jenkins |
+| **React 19** | UI library | Component-based; điều hướng giữa các trang quản trị do router nội bộ của dự án |
+| **TypeScript** | Type safety | Đồng bộ type với backend DTO, giảm lỗi khi gọi API admin |
+| **Tailwind CSS** | Styling utility-first | Bộ token và component UI tự xây (bảng, drawer, modal, form) |
 | **TanStack Query** | Server state/cache | Cache danh sách user/word/topic/stats, pagination, invalidation sau mutation |
-| **TanStack Table** | Data table | Sorting, filtering, pagination, column visibility cho CMS table lớn |
-| **React Hook Form + Zod** | Form + validation | Form tạo/sửa word, topic, mission, shop item; schema validation thống nhất |
-| **Axios** (hoặc fetch wrapper) | HTTP client | Gắn JWT interceptor, refresh token, map lỗi backend |
-| **Recharts** (optional) | Biểu đồ dashboard | Thống kê user, scan, learning events, error rate ở mức admin |
-| **Lucide React** | Icon set | Icon nhất quán với shadcn/ui |
+| **fetch wrapper** | HTTP client | Gắn JWT, refresh token, đọc envelope `{statusCode, data, error}` |
+| **Lucide React** | Icon set | Icon nhất quán |
+| **node:test (tsx) + happy-dom** | Kiểm thử | Test logic và DOM giả lập cho từng màn hình quản trị |
 
 ### 3.2 Module web admin
 
@@ -265,8 +261,8 @@ Admin API Client Layer:
 
 | Quyết định | Lý do |
 | --- | --- |
-| Next.js + React + TypeScript | Phổ biến, dễ phát triển CMS/dashboard, type-safe khi tích hợp OpenAPI |
-| Tailwind CSS + shadcn/ui | Nhanh có UI admin đẹp, accessible, dễ tùy biến, không bị khóa vào component library đóng |
+| Vite + React + TypeScript | Trang quản trị là SPA nội bộ, không cần render phía server; build nhanh, type-safe khi tích hợp API |
+| Tailwind CSS | Nhanh có UI admin nhất quán, dễ tùy biến theo design token của dự án |
 | TanStack Query + Table | Phù hợp màn hình quản trị nhiều dữ liệu, pagination/filter/sort/invalidation rõ ràng |
 | React Hook Form + Zod | Form CMS nhiều field nhưng vẫn nhẹ, validate rõ, dễ map với backend DTO |
 | Tách web admin khỏi mobile app | Admin có UX/table/form/security khác Learner; tránh làm nặng mobile bundle |
@@ -346,12 +342,21 @@ Security Layer
 
 ```json
 {
-  "success": true,
-  "data": { },
-  "error": null,
-  "requestId": "uuid-v4"
+  "statusCode": 200,
+  "data": {},
+  "error": null
 }
 ```
+
+```json
+{
+  "statusCode": 503,
+  "data": null,
+  "error": "AI_TIMEOUT"
+}
+```
+
+`error` là mã lỗi dạng chuỗi (vd. `QUOTA_EXCEEDED`, `AI_QUEUE_FULL`, `VERSION_CONFLICT`); thông tin bổ sung, nếu có, nằm trong `data` (vd. hết quota trả `data = {limit, used, remaining, resetAt}`). Lỗi validation trả `error = "Validation failed"` và `data` là map `field → message`.
 
 ### 4.5 Lý do chọn
 
@@ -417,7 +422,7 @@ Security Layer
 | **Identity** | `users`, `authorities`, `refresh_tokens`, `otp_tokens` | SS-03 | M1 |
 | **Dictionary** | `words`, `definitions`, `translations`, `pronunciations`, `word_relations`, `object_word_mappings` | SS-04 | M1 |
 | **Topic & Vocabulary** | `collections`, `topics`, `topic_items`, `schemas`, `schema_attribute_groups`, `schema_attributes`, `topic_item_attribute_groups`, `topic_item_attribute_values` | SS-05, SS-08 | M1 |
-| **Recognition** | `image_recognition_requests`, `recognition_results`, `detected_objects`, `scan_histories` | SS-06 | M2 |
+| **Recognition** | `scan_requests`, `scan_detections` | SS-06 | M2 |
 | **Template & SRS** | `templates`, `template_elements`, `template_fields`, `fsrs_records` | SS-09, SS-11 | M1, M3 |
 | **Quiz** | PLANNED — chưa chốt tên bảng ([database.md](../db/database.md) §3A) | SS-10 | M3 |
 | **Progress** | `learning_events` (aggregate query trực tiếp từ `fsrs_records`, streak trên `users`) | SS-12 | M3 |
@@ -503,14 +508,15 @@ Security Layer
 | **Python 3.10+** | Runtime | Ecosystem ML/AI phong phú |
 | **FastAPI** | HTTP API framework | Async, OpenAPI tự động, lightweight |
 | **Uvicorn** | ASGI server | 1 process; inference chạy trong thread riêng sau semaphore 1 slot để `/health` vẫn trả lời |
-| **Florence-2** | Open-vocabulary detection (VLM) | `base` cho CPU/dev, `large` cho GPU (`.env.gpu`) |
-| **CLIP (ViT-B/32)** | Vision-language matching | **Tùy chọn**: chỉ nạp khi bật từ vựng nền, để xác thực các box dễ ảo giác |
+| **Florence-2-large** | Open-vocabulary detection (VLM) | Production (`.env.serverless`), zero-shot; `base` chỉ để chạy thử trên CPU |
+| **CLIP (ViT-B/32)** | Vision-language matching | Có trong mã nhưng **không** được nạp ở production (chỉ dùng khi bật từ vựng nền) |
 | **PyTorch** | Model runtime | CPU hoặc CUDA (fp16 trên GPU) |
 | **Pillow** | Image preprocessing | Xoay EXIF, resize, vẽ box (tùy chọn) |
-| **NLTK / WordNet** | Linguistic filter | Kiểm tra nhãn thuộc từ điển, đưa về dạng số ít (`headword`) |
+| **NLTK / WordNet** | Linguistic filter | Gán từ loại, lấy cụm danh từ, kiểm tra nhãn thuộc từ điển, đưa về dạng số ít (`headword`), xét đồng nghĩa khi khử trùng |
+| **Docker + RunPod Serverless** | Triển khai | Image đóng sẵn trọng số; endpoint load balancing scale-to-zero, health check `/ping` |
 | **NumPy** | Array operations | Bounding box math |
 
-SAM đã **gỡ bỏ**: app hiển thị ảnh gốc và tự vẽ box theo toạ độ, không cần ảnh cắt nền.
+SAM chỉ dùng trong thực nghiệm (A0) và không có trong mã sản phẩm: app hiển thị ảnh gốc và tự vẽ box theo toạ độ. Lý do chọn và số liệu: [ai_recognition.md](../decisions/ai_recognition.md).
 
 ### 8.2 Pipeline chi tiết
 
@@ -555,25 +561,26 @@ Bảng map đổi được qua `RELIABILITY_BY_SOURCE`. Backend lọc lần cu�
 
 | Metric | Giá trị | Ghi chú |
 | --- | --- | --- |
-| COCO128 box-F1 | 0.646 | Notebook F2-v13 (Florence-2-large, cấu hình đầy đủ) — tham khảo nghiên cứu |
-| COCO128 word-F1 | 0.825 | Như trên |
-| Internet-50 word-precision | 0.885 | Như trên |
-| `<OD>` alone | 12s, 4 nhãn, 4/33 đúng | Florence-2-base, CPU, 1 ảnh bếp — số đo trong `ai-service/app/config.py` |
+| Word Semantic F1, 120 ảnh tự chụp (Final) | 37,37% (P 37,61 / R 37,12) | Pipeline sản phẩm, Florence-2-large, Tesla T4 — YOLOv8s: 28,68% |
+| Word Semantic F1, 180 ảnh COCO (Final) | 35,77% | YOLOv8s: 81,11% (tập lớp trùng COCO) |
+| Từ đúng / ảnh · ảnh có ≥ 1 từ đúng | 3,075 · 95% | Bộ ảnh tự chụp |
+| Thời gian · VRAM đỉnh | 5,565 s/ảnh · 2,86 GB | Tesla T4, không tính nạp mô hình |
+| `<OD>` alone | 12s, 4 nhãn, 4/33 đúng | Florence-2-base, CPU, 1 ảnh bếp — số đo ghi trong `app/config.py`, chỉ để tham khảo |
 | + self-grounding (mặc định) | 34s, 16 nhãn, 13/33 đúng | Như trên |
 | + tiled OD | 64s, 17 nhãn, 14/33 đúng | Như trên |
 | + từ vựng nền | 83s, 30 nhãn, 18/33 đúng (~40% sai) | Như trên |
 | `num_beams` 3 → 1 | nhanh hơn 24%, mất 46% nhãn đúng | Giữ 3 |
-| Hardware | CPU chạy được với base; GPU ≥ 4GB cho large | |
+| Hardware | Production: RunPod Serverless GPU 16–24 GB; CPU chỉ chạy được bản base để thử | |
 
 ### 8.5 Contract với backend
 
 | Thuộc tính | Mô tả |
 | --- | --- |
-| Giao thức | HTTP nội bộ, `POST /api/v1/detect` (multipart, field `file`) |
-| Header | `X-Request-Id` (= `ScanRequest.id`), `X-Service-Token` (khi đặt `SERVICE_TOKEN`) |
+| Giao thức | HTTP, `POST /api/v1/detect-url` (đồng bộ) hoặc `POST /api/v1/detect-async` + webhook HMAC (bất đồng bộ); `POST /api/v1/detect` multipart chỉ còn cho endpoint cũ |
+| Header | `X-Request-Id` (= `ScanRequest.id`), `X-Service-Token` (khi đặt `SERVICE_TOKEN`), `Authorization: Bearer` (API key của RunPod) |
 | Output | `request_id`, `model_version`, `processing_time_ms`, `detections[]` (label, headword, score, source, reliability, box), `image_width`, `image_height` |
-| Error | `{"error": {"code", "message"}}`: `INVALID_REQUEST`, `INVALID_IMAGE`, `UNAUTHORIZED`, `MODEL_NOT_READY`, `MODEL_ERROR`. Không có vật thể → danh sách rỗng, không phải lỗi |
-| Timeout | Backend `ai-service.read-timeout-ms` (60s prod / 120s dev) |
+| Error | `{"error": {"code", "message"}}`: `INVALID_REQUEST`, `INVALID_IMAGE`, `UNAUTHORIZED`, `MODEL_NOT_READY`, `QUEUE_FULL`, `MODEL_ERROR`. Không có vật thể → danh sách rỗng, không phải lỗi |
+| Timeout | Backend `ai-service.read-timeout-ms` (mặc định 120 s ở dev và prod), `cold-start-retries` khi worker đang khởi động |
 | Logging | `request_id`, `model_version`, số object, `time_ms`, lỗi |
 
 ### 8.6 Lý do chọn
@@ -582,9 +589,9 @@ Bảng map đổi được qua `RELIABILITY_BY_SOURCE`. Backend lọc lần cu�
 | --- | --- |
 | FastAPI | Nhẹ, async, OpenAPI tự động; phù hợp service AI độc lập |
 | Florence-2 (zero-shot) | Open-vocabulary — gọi tên vật ngoài tập lớp đóng; đúng mục tiêu học từ mới |
-| Self-grounding mặc định | Nhiều nhãn đúng nhất trên mỗi giây trong các bước đã đo |
+| OD + Tiled OD + Self-grounding | Trên ảnh tự chụp, Tiled OD và Self-grounding là hai kỹ thuật làm tăng Word F1 trong Ablation; pipeline đạt Word F1 cao nhất trong 6 pipeline ở Final |
 | Bỏ SAM | App tự vẽ box trên ảnh gốc (tương tác được, nhẹ hơn); SAM ViT-H tốn VRAM và thời gian |
-| CLIP tùy chọn | Chỉ cần cho bước từ vựng nền — nguồn duy nhất hay ảo giác |
+| Không CLIP | Ablation A4: CLIP tăng Precision nhưng giảm Recall, F1 không cải thiện |
 | Tách service | Backend Java không phải quản lý Python/GPU runtime; scale AI độc lập |
 | Zero-shot MVP | Tránh vocabulary collapse khi fine-tune; fine-tune LoRA là hướng mở rộng |
 
@@ -596,9 +603,9 @@ Bảng map đổi được qua `RELIABILITY_BY_SOURCE`. Backend lọc lần cu�
 
 | Môi trường | Công nghệ | Ghi chú |
 | --- | --- | --- |
-| Dev/Local | MinIO hoặc S3-compatible storage | Mô phỏng R2/S3 trên máy dev |
-| Production | Cloudflare R2 qua S3-compatible API | Bucket private, egress miễn phí |
-| Access protocol | S3-compatible API | Backend dùng cùng abstraction cho R2/MinIO |
+| Dev/Local | Kho tương thích S3 chạy bằng Docker Compose (`compose.dev.yml`) | Cùng code path với production |
+| Production | MinIO (container Docker trên máy chủ Oracle Cloud) | Bucket private, truy cập qua presigned URL |
+| Access protocol | S3-compatible API qua MinIO Java client | Backend dùng một `StorageService` cho mọi môi trường |
 | Upload flow | Presigned URL (PUT) | Mobile upload trực tiếp, an toàn |
 | Metadata | Database `storage_metadata` | owner, object key, MIME, size, type |
 
@@ -623,7 +630,7 @@ Bảng map đổi được qua `RELIABILITY_BY_SOURCE`. Backend lọc lần cu�
 
 | Quyết định | Lý do |
 | --- | --- |
-| Cloudflare R2 | S3-compatible, egress miễn phí, private bucket, giá tốt |
+| MinIO trên máy chủ riêng | S3-compatible, chạy cùng máy chủ Oracle với backend, không phát sinh phí dịch vụ lưu trữ ngoài |
 | MinIO (dev) | S3-compatible local — cùng code path với production |
 | Presigned URL | Mobile upload trực tiếp — giảm tải backend; an toàn (TTL ngắn) |
 
@@ -727,10 +734,10 @@ Danh sách dưới đây ưu tiên thư viện phổ biến, dễ thay thế và
 | Backend auth/security | Spring Security, `jjwt` hoặc `nimbus-jose-jwt`, bcrypt/Argon2 | Backend | JWT, password hashing, token validation |
 | Backend mapping/docs | MapStruct, Lombok, Springdoc OpenAPI | Backend | DTO mapping, giảm boilerplate, API docs |
 | Backend DB/migration | Hibernate, Flyway hoặc Liquibase, Testcontainers | Backend | ORM, schema migration, integration test với DB thật |
-| Backend storage | AWS SDK S3-compatible / MinIO client | Backend | Presigned URL, R2/MinIO abstraction |
+| Backend storage | MinIO Java client | Backend | Presigned URL, một `StorageService` cho mọi môi trường |
 | AI service | FastAPI, PyTorch, Transformers, Pillow, NumPy | AI | API inference, model runtime, xử lý ảnh |
 | AI models | Florence-2, CLIP (tùy chọn) | AI | Object detection zero-shot, semantic verification |
-| Quality/test | Jest, React Native Testing Library, Playwright, JUnit 5, Mockito, Pytest | Multi-layer | Unit/component/E2E/integration test |
+| Quality/test | Jest, React Native Testing Library, node:test + happy-dom, JUnit 5, Mockito, unittest | Multi-layer | Unit/component/E2E/integration test |
 
 ### 12.1 Nguyên tắc chọn thư viện
 
@@ -756,7 +763,7 @@ Danh sách dưới đây ưu tiên thư viện phổ biến, dễ thay thế và
 | **Backend unit** | JUnit 5, Mockito | Service logic, validators, FSRS algorithm, reward rules |
 | **Backend integration** | Spring Boot Test, Testcontainers (nếu có) | Controller + DB + Security end-to-end |
 | **API contract** | Swagger/OpenAPI + API client tests | Request/response schema validation |
-| **AI service** | Pytest + sample images | Inference endpoint, no-object, invalid image, timeout |
+| **AI service** | unittest (pipeline + API, mock mô hình) | Inference endpoint, no-object, invalid image, timeout |
 | **Storage** | Integration smoke test | Presigned upload, upload-complete, private access |
 | **System smoke** | Script/API tests | Auth, word search, upload, recognition, save word, quiz/SRS |
 
@@ -786,7 +793,7 @@ Danh sách dưới đây ưu tiên thư viện phổ biến, dễ thay thế và
 | JUnit + Mockito | Standard cho Spring Boot; mock dependencies dễ |
 | Testcontainers | Integration test với DB thật trong container; không mock SQL |
 | Maestro | Mobile E2E declarative, dễ viết flow test |
-| Pytest | Standard cho Python; AI inference test đơn giản |
+| unittest | Có sẵn trong Python; kiểm thử pipeline hậu xử lý và API mà không cần GPU |
 
 ---
 
@@ -797,12 +804,12 @@ Danh sách dưới đây ưu tiên thư viện phổ biến, dễ thay thế và
 | Thành phần | Build tool | Artifact |
 | --- | --- | --- |
 | Mobile | Expo CLI / EAS Build | APK, IPA, OTA update |
-| Web Admin | Next.js build | Static/Node web artifact hoặc Docker image |
+| Web Admin | Vite build | Static SPA đóng trong Docker image, triển khai qua Jenkins |
 | Backend | Maven | JAR (hoặc Docker container) |
-| AI Service | pip/requirements.txt + model weights | Docker container (nếu deploy server) |
+| AI Service | Dockerfile (requirements.txt + trọng số Florence-2 + dữ liệu NLTK) | Docker image chạy trên RunPod Serverless |
 | Database | SQL migration scripts | Schema + seed data |
 | Redis | Managed Redis hoặc container | — |
-| Storage | R2 bucket (prod) / MinIO (dev) | — |
+| Storage | MinIO bucket (prod) / kho tương thích S3 (dev) | — |
 | Docs | Markdown + Swagger/OpenAPI | — |
 
 ### 14.2 CI/CD pipeline
@@ -825,7 +832,7 @@ Danh sách dưới đây ưu tiên thư viện phổ biến, dễ thay thế và
 │                                   → deploy production (approved)    │
 │                                                                     │
 │  AI SERVICE                                                         │
-│  commit → install deps → pytest (inference sample)                 │
+│  commit → install deps → unittest (pipeline + API)                 │
 │                        → package container → deploy staging         │
 │                        → backend integration test                   │
 │                        → deploy production (approved)               │
@@ -851,7 +858,7 @@ Danh sách dưới đây ưu tiên thư viện phổ biến, dễ thay thế và
 | **Redis** | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Password nếu yêu cầu |
 | **JWT** | `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL` | Secret đủ mạnh, rotate được |
 | **Mail** | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | SMTP/API provider |
-| **Storage** | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`, `STORAGE_REGION` | R2/MinIO/S3-compatible |
+| **Storage** | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`, `STORAGE_REGION` | MinIO/S3-compatible |
 | **AI Service** | `AI_SERVICE_BASE_URL`, `AI_SERVICE_TIMEOUT_MS`, `AI_SERVICE_TOKEN` | Timeout mặc định 60s |
 | **Upload** | `MAX_AVATAR_SIZE`, `MAX_SCAN_SIZE`, `ALLOWED_IMAGE_TYPES` | Validate media |
 | **OpenAPI** | `OPENAPI_ENABLED`, `SWAGGER_UI_ENABLED` | Env-gated |
@@ -917,7 +924,7 @@ Danh sách dưới đây ưu tiên thư viện phổ biến, dễ thay thế và
 | **M1 — Core Auth & Vocabulary** | React Native/Expo, Expo SecureStore, Spring Boot, Spring Security/JWT, MySQL/MariaDB (dictionary import 357K+), MinIO/S3 (avatar), Spring Mail (OTP), Swagger |
 | **M2 — Camera/Recognition** | Expo Camera/Image Picker/Image Manipulator, Storage scan image, FastAPI + Florence-2 (GPU), Recognition API (`/api/scan`, hàng đợi + poll), ObjectWordMapping |
 | **M3 — Learning Engine** | Flashcard/Quiz/SRS backend services, Template management, Progress aggregate, Notification (Expo Push/FCM), TanStack Query learning screens, biometric unlock optional, tests SRS/quiz |
-| **M4 — Gamification & Admin Production** | Redis leaderboard sorted set, Mission/Badge/Coin/Shop services, Next.js Admin CMS, shadcn/ui, TanStack Table, Playwright smoke, Cloudflare R2 production, Observability hardening, CI/CD |
+| **M4 — Gamification & Admin Production** | Redis leaderboard sorted set, Mission/Badge/Coin/Shop services, Admin CMS (React + Vite), node:test cho admin, MinIO + Jenkins trên Oracle Cloud, Observability hardening, CI/CD |
 
 ---
 
@@ -933,7 +940,7 @@ Danh sách dưới đây ưu tiên thư viện phổ biến, dễ thay thế và
 | 6 | JWT/refresh flow sai | User bị logout hoặc rủi ro bảo mật | Test auth lifecycle đầy đủ, revoke refresh token đúng |
 | 7 | Redis bị dùng như DB chính | Mất dữ liệu khi Redis reset | Chỉ dùng Redis làm cache, rebuild từ DB/events |
 | 8 | Reward cộng trùng (retry) | Sai coin/XP/leaderboard | Idempotency key + unique transaction + distributed lock |
-| 9 | R2/MinIO khác biệt config | Upload lỗi giữa dev/prod | S3-compatible abstraction, smoke test upload per env |
+| 9 | Kho S3 dev/prod khác biệt config | Upload lỗi giữa dev/prod | S3-compatible abstraction, smoke test upload per env |
 | 10 | AI label không khớp dictionary Anh-Việt | Không tạo được TopicItem từ scan | ObjectWordMapping + synonym table, dictionary miss state UI |
 | 11 | Expo SDK breaking changes | Mobile build fail | Pin Expo SDK version, test upgrade trên branch riêng |
 | 12 | Web admin expose secret qua biến public hoặc bundle | Lộ credential/API config nhạy cảm | Chỉ dùng `NEXT_PUBLIC_*` cho cấu hình public; secret nằm backend/server env; review build env trước deploy |
@@ -958,22 +965,22 @@ Danh sách dưới đây ưu tiên thư viện phổ biến, dễ thay thế và
 ## 20. Checklist nghiệm thu tech stack
 
 - [x] Mobile stack: React Native/Expo/TypeScript hỗ trợ auth, biometric unlock, camera, detection, dictionary, topic, vocabulary, flashcard, quiz, SRS, progress, gamification, profile, notification.
-- [x] Web admin stack: Next.js/React/TypeScript + Tailwind/shadcn/ui + TanStack Query/Table cho CMS quản trị Admin.
+- [x] Web admin stack: React/Vite/TypeScript + Tailwind + TanStack Query cho CMS quản trị Admin.
 - [x] Backend stack: Spring Boot REST API + Spring Security/JWT + JPA/Hibernate + Spring Mail + Springdoc OpenAPI.
-- [x] AI service stack: FastAPI + Florence-2 zero-shot (CLIP tùy chọn) tách riêng; CPU cho dev, GPU cho prod.
+- [x] AI service stack: FastAPI + Florence-2-large zero-shot tách riêng, chạy trên RunPod Serverless GPU.
 - [x] Database: MySQL/MariaDB source of truth; dictionary import (357K+ từ) chuẩn hóa; index chiến lược cho lookup/SRS/leaderboard.
 - [x] Redis: cache dictionary/ranking, leaderboard sorted set, rate limiting — **không** source of truth.
-- [x] Object storage: R2/S3-compatible, private bucket, presigned URL, MIME/size validation, orphan cleanup.
+- [x] Object storage: MinIO (S3-compatible), private bucket, presigned URL, MIME/size validation.
 - [x] API docs: Swagger/OpenAPI đủ cho mobile tích hợp; error envelope thống nhất; env-gated.
 - [x] Security: JWT + refresh, OTP safety, biometric local unlock, optional admin passkey/WebAuthn, upload validation, presigned TTL, idempotent rewards, no secret logging.
-- [x] Testing: Jest + RNTL (mobile), Playwright (web admin), JUnit + Mockito (backend), Pytest (AI), integration + smoke test.
-- [x] Build/CI: Maven (backend), Expo/EAS (mobile), Next.js build (web admin), Docker (AI), migration scripts (DB).
+- [x] Testing: Jest + RNTL (mobile), node:test + happy-dom (web admin), JUnit 5 + Mockito (backend), unittest (AI), integration + smoke test.
+- [x] Build/CI: Maven + Jenkins (backend), Expo/EAS (mobile), Vite + Jenkins (web admin), Docker (AI), migration scripts (DB).
 - [x] Environment config: không chứa secrets trong repo/docs; tách config per env.
 - [x] Design System: components cho gamification (XP, coin, badge, streak, progress bar, mission, leaderboard).
 - [x] Stack chia theo milestone M1→M4 để triển khai tuần tự, không chặn MVP cốt lõi.
 - [x] Thư viện mã nguồn mở đề xuất đã chia theo mobile/web admin/backend/AI/testing và có nguyên tắc chọn.
 - [x] Rủi ro tech stack đã nhận diện và có phương án kiểm soát.
 - [x] Canonical model: Collection → Topic → TopicItem + Template + FsrsRecord. Không dùng model cũ (Deck/Note/Card, ReviewLog, SavedWord).
-- [x] AI pipeline: Florence-2 zero-shot (CLIP tùy chọn). Không YOLO, không SAM.
+- [x] AI pipeline: Florence-2-large zero-shot, OD + Tiled OD + Self-grounding. Không SAM, không CLIP.
 - [x] SRS: FSRS trên FsrsRecord (theo topic_item_id).
 - [x] Actors: Guest, Learner, Admin (CMS web riêng).

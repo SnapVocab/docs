@@ -22,7 +22,7 @@ Các tài liệu trong thư mục này cần bám theo các quyết định cano
 | Chủ đề             | Quyết định                                                                                                      |
 | ------------------ | --------------------------------------------------------------------------------------------------------------- |
 | Source of truth    | [spec/specs.md](./spec/specs.md)                                                                                |
-| AI pipeline        | Florence-2 + SAM + CLIP, cấu hình F2-v13 zero-shot                                                              |
+| AI pipeline        | Florence-2-large zero-shot, ba nhánh OD + Tiled OD + Self-grounding; không SAM, không CLIP; xem [decisions/ai_recognition.md](./decisions/ai_recognition.md) |
 | Actor              | Guest, Learner, Admin                                                                                           |
 | Learning domain    | Collection (system/user) → Topic → TopicItem (mô hình EAV); đã lược bỏ hoàn toàn Deck, Note, Card, ReviewLog cũ |
 | Flashcard Template | Template gắn với Topic, gồm TemplateElement và TemplateField mang SemanticRole                                  |
@@ -38,12 +38,20 @@ docs/
 ├── db/
 │   └── database.md
 ├── decisions/
+│   ├── ai_recognition.md
 │   ├── badges.md
 │   ├── custom_card.md
 │   ├── daily_mission.md
+│   ├── fsrs_and_gamification_architecture.md
+│   ├── personal_vocabulary.md
+│   ├── pronunciation.md
 │   ├── quiz.md
 │   └── shop.md
+├── reviews/
+│   └── badges_clean_consistency_2026-10-07.md
 ├── ui/
+│   ├── achievements_ui.md
+│   ├── admin_badges_ui.md
 │   └── collection_creation_flow_ui.md
 ├── ke_hoach_phan_chia_cong_viec.xlsx
 ├── sa/
@@ -71,7 +79,7 @@ docs/
 ### 2. System architecture
 
 - [sa/sa.md](./sa/sa.md): kiến trúc tổng thể gồm Mobile App, Admin CMS, Backend API, AI Service, MySQL/MariaDB, Redis và Object Storage.
-- [sa/techstack.md](./sa/techstack.md): stack công nghệ cho React Native/Expo, Spring Boot, FastAPI AI, Next.js Admin, Redis, Cloudflare R2/MinIO và Swagger/OpenAPI.
+- [sa/techstack.md](./sa/techstack.md): stack công nghệ cho React Native/Expo, Spring Boot, FastAPI AI (Florence-2, RunPod Serverless), Admin React + Vite, Redis, MinIO và Swagger/OpenAPI.
 - [sa/server.md](./sa/server.md): môi trường local/staging/production, server-side deployment, API envelope, cấu hình backend, AI service và vận hành.
 
 ### 3. Database
@@ -80,6 +88,7 @@ docs/
 
 ### 4. Decision records
 
+- [decisions/ai_recognition.md](./decisions/ai_recognition.md): AI nhận diện từ vựng từ ảnh — các mô hình đã so sánh, cách đánh giá, kết quả benchmark, pipeline Florence-2 đang chạy, API nội bộ, webhook và triển khai RunPod Serverless.
 - [decisions/custom_card.md](./decisions/custom_card.md): thiết kế hệ thống Template cho Topic, thành phần TemplateElement và TemplateField mang SemanticRole ánh xạ thuộc tính EAV thành thẻ học.
 - [decisions/quiz.md](./decisions/quiz.md): quyết định kiến trúc Quiz — base path `/api`, incremental grading (MCQ/Fill Blank từng câu, Matching từng cặp), resolve dữ liệu theo SemanticRole, QuizMode vs QuizDirection.
 - [decisions/daily_mission.md](./decisions/daily_mission.md): thiết kế Daily Mission (5 nhiệm vụ/ngày, reward theo từng nhiệm vụ), mission pool, event tracking và reward idempotency.

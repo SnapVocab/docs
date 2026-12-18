@@ -1,7 +1,7 @@
 # Phân rã màn hình — SnapVocab
 
 > Truy vết: [specs.md](./specs.md) · [buss_mainflow.md](./buss_mainflow.md) · [phan_ra_tinh_nang.md](./phan_ra_tinh_nang.md) · [phan_ra_phan_he_he_thong.md](./phan_ra_phan_he_he_thong.md).  
-> **Canonical:** Florence-2 pipeline · Collection/Topic/TopicItem · Topic Template (SemanticRole) · FsrsRecord · Actor Guest/Learner/Admin.
+> **Canonical:** Florence-2-large pipeline (OD + Tiled OD + Self-grounding) · Collection/Topic/TopicItem · Topic Template (SemanticRole) · FsrsRecord · Actor Guest/Learner/Admin.
 
 ---
 
@@ -1218,7 +1218,7 @@ flowchart TD
 - [x] MH-LEARN-06 (Template Management)
 - [x] Detection Result thể hiện đủ states: success, no-object, low-reliability, dictionary miss, AI error.
 - [x] Vocabulary screens chuẩn hóa theo Collection/Topic/TopicItem/Template, không dùng model cũ (Deck/Note/Card, SavedWord).
-- [x] AI pipeline: Florence-2 zero-shot (CLIP tùy chọn). Không YOLO, không SAM.
+- [x] AI pipeline: Florence-2-large zero-shot, OD + Tiled OD + Self-grounding. Không SAM, không CLIP; YOLOv8s chỉ là đường cơ sở khi đánh giá ([ai_recognition.md](../decisions/ai_recognition.md)).
 - [x] SRS = FSRS trên FsrsRecord (theo topic_item_id).
 - [x] Actor: Guest, Learner, Admin (CMS web riêng).
 - [x] Ma trận MH ↔ BF và MH ↔ Feature Area đầy đủ.

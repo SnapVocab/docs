@@ -285,14 +285,14 @@
 | 5    | System  | Mobile gọi `POST /api/scan` với `objectKey`. Backend kiểm tra key thuộc đúng Learner, ảnh đã được upload và không quá 10MB — **trước** khi tính quota, nên ảnh lỗi không tốn lượt. |
 | 6    | System  | Dưới khóa theo từng Learner, backend đếm lượt đã dùng trong ngày và tạo `ScanRequest` (`PENDING`); hết lượt thì trả `QUOTA_EXCEEDED`. Job được đẩy vào hàng đợi trong bộ nhớ; backend trả `202 Accepted` kèm `requestId`, `status = PENDING`. |
 | 7    | Mobile  | Hiển thị trạng thái chờ và poll `GET /api/scan/{requestId}` mỗi 2–3s (timeout giao diện 90s). |
-| 8    | System  | Worker (1 luồng/GPU) lấy job, đổi sang `PROCESSING`, tải ảnh từ storage và gọi AI service `POST /api/v1/detect` (route nội bộ của Python AI service, không thuộc public API `/api` của Backend; kèm `X-Request-Id` = `requestId`). |
-| 9    | AI      | Xoay ảnh theo EXIF → Florence-2 `<OD>` + self-grounding → loại box quá nhỏ/quá lớn → lọc nhãn theo từ điển (WordNet) → khử box trùng, mỗi nhãn giữ 1 box. |
+| 8    | System  | Worker (1 luồng/GPU) lấy job, đổi sang `PROCESSING`, tạo presigned GET URL (30 phút) và gọi AI service `POST /api/v1/detect-url` (hoặc `/api/v1/detect-async` + webhook khi bật chế độ bất đồng bộ); kèm `X-Request-Id` = `requestId`. Đây là route của Python AI service, không thuộc public API `/api` của Backend. |
+| 9    | AI      | Tải ảnh → xoay theo EXIF → Florence-2-large `<OD>` toàn ảnh + `<OD>` trên 4 ô + self-grounding → làm sạch nhãn (WordNet/NLTK) → loại box quá nhỏ/quá lớn → lọc nhãn theo từ điển → khử box trùng, mỗi nhãn giữ 1 box. |
 | 10   | AI      | Trả danh sách object: `label`, `headword`, `source`, `reliability` (HIGH/MEDIUM/LOW), `box`, cùng `image_width`/`image_height` là hệ toạ độ của box. |
 | 11   | System  | Backend lọc lần cuối theo `reliability` tối thiểu (cấu hình được) và lưu các box vào `ScanRequest` (`DONE`). |
 | 12   | System  | Khi mobile poll, backend ánh xạ label sang Word: tra nguyên nhãn trước (`coffee mug`), không có thì tra `headword` (`mug`). |
 | 13   | Mobile  | Hiển thị ảnh gốc và **tự vẽ box** theo toạ độ (nhân với `chiều_rộng_hiển_thị / imageWidth`), tô màu theo `reliability`. |
 | 14   | Learner | Xem danh sách đối tượng, chạm vào box hoặc danh sách để chọn từ muốn lưu. |
-| 15   | Learner | Nhấn **Lưu** → chọn Topic cá nhân hoặc dùng Topic gần nhất/mặc định → tạo TopicItem và khởi tạo FsrsRecord với `source = SCAN` (xem BF-07). |
+| 15   | Learner | Nhấn **Thêm vào chủ đề** (hoặc **Lưu N từ** cho các từ không phải LOW) → app điền sẵn nội dung thẻ từ từ điển vào Topic gần nhất/mặc định → `POST /api/topics/{id}/items?scanRequestId=…` tạo TopicItem (xem BF-07). Từ đã có trong Topic → `409 WORD_ALREADY_IN_TOPIC`. |
 
 ### Alternative Flow
 
@@ -760,7 +760,7 @@ Chi tiết canonical: [decisions/badges.md](../decisions/badges.md).
 
 | Bước | Actor | Hành động                                                                                           |
 | ---- | ----- | --------------------------------------------------------------------------------------------------- |
-| 1    | Admin | Mở Stats Dashboard → xem biểu đồ: người dùng active, lượt dùng AI, dung lượng R2/S3, tổng quan.  |
+| 1    | Admin | Mở Stats Dashboard → xem biểu đồ: người dùng active, lượt dùng AI, dung lượng storage, tổng quan.  |
 
 ### Business Rules
 
@@ -851,7 +851,7 @@ flowchart TD
 - [x] BF truy vết về FR trong [specs.md](./specs.md).
 - [x] Actor đúng theo canonical: Guest, Learner, Admin.
 - [x] Canonical model: Collection → Topic → TopicItem + FsrsRecord (không `SavedWord`/`UserWord`).
-- [x] AI pipeline: Florence-2 zero-shot (CLIP tùy chọn). Không YOLO, không SAM.
+- [x] AI pipeline: Florence-2-large zero-shot, OD + Tiled OD + Self-grounding. Không SAM, không CLIP; YOLOv8s chỉ là đường cơ sở khi đánh giá ([ai_recognition.md](../decisions/ai_recognition.md)).
 - [x] SRS: FSRS trên FsrsRecord (fsrs_records).
 - [x] Milestone mapping M1–M4.
 - [x] FR IDs khớp specs (Game=FR-09, Noti=FR-10, Storage=FR-11, OpenAPI=FR-12, Admin=FR-13).
